@@ -24,6 +24,9 @@ const errorMsg = document.getElementById('error-msg');
 const summaryHits = document.getElementById('summary-hits');
 const summaryTook = document.getElementById('summary-took');
 
+const summaryBlock = document.getElementById('summary-block');
+const summaryContent = document.getElementById('summary-content');
+
 // State Management
 let currentResults = null;
 let currentView = 'table'; // 'table' | 'json'
@@ -88,6 +91,13 @@ queryForm.addEventListener('submit', async (e) => {
       retryWarning.innerHTML = `<h4>⚠️ Notice</h4><p>${escapeHtml(data.note)}</p>`;
     }
 
+    if (data.summary) {
+      summaryContent.textContent = data.summary;
+      summaryBlock.classList.remove('hidden');
+    } else {
+      summaryBlock.classList.add('hidden');
+    }
+
     displayResults(data.results);
 
   } catch (err) {
@@ -110,6 +120,9 @@ function resetUI() {
   resultTabs.classList.add('hidden');
   queryCode.classList.add('hidden');
   queryPlaceholder.classList.remove('hidden');
+  if (summaryBlock) {
+    summaryBlock.classList.add('hidden');
+  }
 }
 
 function showLoading(isLoading) {
