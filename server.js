@@ -23,76 +23,104 @@ const esClient = new Client({
 
 const ID_PATTERN_REGISTRY = [
   {
+    field: 'transaction.transaction_id',
+    name: 'Transaction ID',
+    regex: '^TXN[-_]?[A-Za-z0-9]{4,}$|^[0-9a-fA-F]{32,36}$',
+    minLength: 32,
+    exampleLength: 32,
+    prefix: 'TXN-',
+    formatDescription: '32-character hexadecimal string (e.g. c3066318aa6a4f5b9f6dfa300e55e76c) or TXN-prefixed ID',
+    description: 'Transaction identifier (Family 1 transaction.transaction_id or Family 2 TransactionId)'
+  },
+  {
     field: 'correlationID',
+    name: 'Correlation ID',
     regex: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$|^[0-9a-fA-F]{32}$',
     minLength: 32,
     exampleLength: 36,
     prefix: 'CORR-',
-    description: 'UUID or 32/36-character hexadecimal correlation identifier (Family 1 correlationID or Family 2 CorrelationId)'
+    formatDescription: '32 or 36-character UUID/hexadecimal identifier (e.g. AGqPHFBxJ4ozUYvWZPPJiFrdR399)',
+    description: 'Correlation identifier (Family 1 correlationID or Family 2 CorrelationId)'
   },
   {
     field: 'msgGUID',
+    name: 'Message GUID',
     regex: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$|^[0-9a-fA-F]{32}$',
     minLength: 32,
     exampleLength: 36,
     prefix: 'MSG-',
-    description: 'Message GUID 32/36-character hexadecimal identifier (Family 1 msgGUID or Family 2 MessageGuid)'
+    formatDescription: '32 or 36-character Message GUID',
+    description: 'Message GUID (Family 1 msgGUID or Family 2 MessageGuid)'
   },
   {
     field: 'order.sales_order',
+    name: 'Sales Order Number',
     regex: '^\\d{10}$|^SO[-_]?\\d{4,}$',
     minLength: 6,
     exampleLength: 10,
     prefix: 'SO-',
-    description: '10-digit numeric Sales Order number or SO-prefixed identifier'
+    formatDescription: '10-digit numeric number (e.g. 1000000001) or SO-prefixed ID',
+    description: 'Sales order number'
   },
   {
     field: 'order.material',
-    regex: '^MAT[-_]?[A-Za-z0-9]{4,}$|^[A-Za-z0-9]{8,18}$',
+    name: 'Material Code',
+    regex: '^MAT[-_]?[A-Za-z0-9]{4,}$|^\\d{8,18}$',
     minLength: 6,
     exampleLength: 10,
     prefix: 'MAT-',
-    description: 'Material code with MAT- prefix or 8-18 character alphanumeric code'
+    formatDescription: 'MAT-prefixed code (e.g. MAT-100234) or 8-18 digit numeric material code',
+    description: 'Material number or code'
   },
   {
-    field: 'transaction.transaction_id',
-    regex: '^TXN[-_]?[A-Za-z0-9]{4,}$|^[0-9a-fA-F-]{32,36}$',
-    minLength: 6,
-    exampleLength: 12,
-    prefix: 'TXN-',
-    description: 'Transaction ID with TXN- prefix or 32-36 character identifier (Family 1 transaction_id or Family 2 TransactionId)'
+    field: 'IntegrationFlowName',
+    name: 'Integration Flow Name',
+    regex: '^[A-Za-z0-9]{3,10}_[A-Za-z0-9_]+$',
+    minLength: 4,
+    exampleLength: 20,
+    prefix: '',
+    formatDescription: 'Process flow name with underscore (e.g. TACC_TokenGeneration or Foundation_PaymentResponse_Multisoftware)',
+    description: 'Integration flow name'
   },
   {
     field: 'external_id',
+    name: 'External ID',
     regex: '^EXT[-_]?[A-Za-z0-9]{3,}$|^[A-Za-z0-9]{6,20}$',
     minLength: 6,
     exampleLength: 10,
     prefix: 'EXT-',
-    description: 'External reference ID with EXT- prefix or 6-20 alphanumeric characters'
+    formatDescription: 'EXT-prefixed ID or 6-20 alphanumeric characters',
+    description: 'External reference ID'
   },
   {
     field: 'production_id',
+    name: 'Production ID',
     regex: '^PRD[-_]?\\d{3,}$|^\\d{8,12}$',
     minLength: 6,
     exampleLength: 10,
     prefix: 'PRD-',
-    description: 'Production ID with PRD- prefix or 8-12 digit number'
+    formatDescription: 'PRD-prefixed ID or 8-12 digit numeric ID',
+    description: 'Production ID'
   },
   {
     field: 'customHeader.id',
+    name: 'Header Reference Number',
     regex: '^\\d{1,10}$',
     minLength: 1,
     exampleLength: 6,
     prefix: 'HDR-',
+    formatDescription: 'Numeric custom header ID (e.g. 2624)',
     description: 'Numeric Custom Header ID'
   },
   {
     field: 'CustomHeaderProperties.ClientId',
-    regex: '^CL[-_]?[A-Za-z0-9]+$|^\\d{3}$|^[A-Za-z0-9]{3,10}$',
+    name: 'Client ID',
+    regex: '^CL[-_]?[A-Za-z0-9]+$|^\\d{3}$',
     minLength: 3,
     exampleLength: 3,
     prefix: 'CL-',
-    description: 'SAP Client ID (e.g. 3-digit numeric client like 100/800 or CL- prefix)'
+    formatDescription: '3-digit SAP client (e.g. 100 or 800) or CL-prefixed ID',
+    description: 'SAP Client ID'
   }
 ];
 
@@ -102,15 +130,16 @@ Known ID Registry:
 ${JSON.stringify(ID_PATTERN_REGISTRY, null, 2)}
 
 Your task:
-1. Extract every distinct token in the user's question that represents an identifier, code, or value (e.g. sales orders, materials, transactions, GUIDs, correlation IDs, client IDs).
-2. For each extracted token, indicate what field the user's surrounding phrasing implied (e.g. "transaction", "order", "material", "external", "correlation", "guid").
+1. Extract every distinct token in the user's question that represents an identifier, code, or value.
+2. Strip any wrapping quotes or punctuation.
+3. For each extracted token, indicate what field the user's surrounding phrasing implied (e.g. "transaction", "order", "material", "external", "correlation", "guid").
 
 Return strict JSON ONLY:
 {
   "tokens": [
     {
-      "value": "<raw token>",
-      "impliedField": "<order.sales_order | order.material | transaction.transaction_id | external_id | correlationID | msgGUID | CustomHeaderProperties.ClientId | customHeader.id | unknown>"
+      "value": "<raw token without quotes>",
+      "impliedField": "<transaction.transaction_id | order.sales_order | order.material | IntegrationFlowName | external_id | correlationID | msgGUID | CustomHeaderProperties.ClientId | customHeader.id | unknown>"
     }
   ]
 }`;
@@ -210,6 +239,14 @@ function cleanMarkdown(text) {
   return cleanText.trim();
 }
 
+function cleanToken(token) {
+  if (!token || typeof token !== 'string') return '';
+  return token
+    .trim()
+    .replace(/^[\s'"“”‘’`\[\](){}<>.,;:?!*#]+|[\s'"“”‘’`\[\](){}<>.,;:?!*#]+$/g, '')
+    .trim();
+}
+
 function createDiagnostic({ value, field, stage, reason, nextAction, rawError }) {
   return {
     searchedValue: value || 'N/A',
@@ -263,8 +300,8 @@ function sanitizeEsQuery(query) {
 }
 
 function findRegistryMatch(token) {
-  if (!token || typeof token !== 'string') return null;
-  const clean = token.trim();
+  const clean = cleanToken(token);
+  if (!clean) return null;
   for (const reg of ID_PATTERN_REGISTRY) {
     const rx = new RegExp(reg.regex, 'i');
     if (rx.test(clean)) {
@@ -274,49 +311,31 @@ function findRegistryMatch(token) {
   return null;
 }
 
-function findClosestRegistryEntry(token) {
-  if (!token || typeof token !== 'string') return null;
-  const clean = token.trim();
-  for (const reg of ID_PATTERN_REGISTRY) {
-    if (reg.prefix) {
-      const pfxClean = reg.prefix.replace(/[-_]/g, '');
-      const tokClean = clean.replace(/[-_]/g, '');
-      if (tokClean.toLowerCase().startsWith(pfxClean.toLowerCase()) || clean.toLowerCase().startsWith(reg.prefix.toLowerCase())) {
-        return reg;
-      }
-    }
-  }
-  // Check length / type proximity
-  if (/^\d+$/.test(clean)) {
-    return ID_PATTERN_REGISTRY.find(r => r.field === 'order.sales_order' || r.field === 'customHeader.id');
-  }
-  if (/^[0-9a-fA-F-]+$/.test(clean)) {
-    return ID_PATTERN_REGISTRY.find(r => r.field === 'correlationID' || r.field === 'transaction.transaction_id');
-  }
-  return ID_PATTERN_REGISTRY[0];
+function findRegistryEntryByField(field) {
+  if (!field) return null;
+  const norm = field.toLowerCase().replace(/[-_.]/g, '');
+  return ID_PATTERN_REGISTRY.find(r => r.field.toLowerCase().replace(/[-_.]/g, '') === norm || r.name.toLowerCase().replace(/[-_.\s]/g, '') === norm);
 }
 
 function findExhaustiveSplits(token) {
-  const clean = token.trim();
-  if (clean.length < 4) return null;
+  const clean = cleanToken(token);
+  if (clean.length < 12) return null;
 
-  // 1. Try 2-way splits
-  for (let i = 2; i <= clean.length - 2; i++) {
+  for (let i = 4; i <= clean.length - 4; i++) {
     const left = clean.substring(0, i);
     const right = clean.substring(i);
     const matchLeft = findRegistryMatch(left);
     const matchRight = findRegistryMatch(right);
     if (matchLeft && matchRight) {
       return [
-        { token: left, field: matchLeft.field, classification: 'valid_match', confidence: 0.95 },
-        { token: right, field: matchRight.field, classification: 'valid_match', confidence: 0.95 }
+        { token: left, field: matchLeft.field, name: matchLeft.entry.name, classification: 'valid_match', confidence: 0.95 },
+        { token: right, field: matchRight.field, name: matchRight.entry.name, classification: 'valid_match', confidence: 0.95 }
       ];
     }
   }
 
-  // 2. Try 3-way splits
-  for (let i = 2; i <= clean.length - 4; i++) {
-    for (let j = i + 2; j <= clean.length - 2; j++) {
+  for (let i = 4; i <= clean.length - 8; i++) {
+    for (let j = i + 4; j <= clean.length - 4; j++) {
       const p1 = clean.substring(0, i);
       const p2 = clean.substring(i, j);
       const p3 = clean.substring(j);
@@ -325,9 +344,9 @@ function findExhaustiveSplits(token) {
       const m3 = findRegistryMatch(p3);
       if (m1 && m2 && m3) {
         return [
-          { token: p1, field: m1.field, classification: 'valid_match', confidence: 0.95 },
-          { token: p2, field: m2.field, classification: 'valid_match', confidence: 0.95 },
-          { token: p3, field: m3.field, classification: 'valid_match', confidence: 0.95 }
+          { token: p1, field: m1.field, name: m1.entry.name, classification: 'valid_match', confidence: 0.95 },
+          { token: p2, field: m2.field, name: m2.entry.name, classification: 'valid_match', confidence: 0.95 },
+          { token: p3, field: m3.field, name: m3.entry.name, classification: 'valid_match', confidence: 0.95 }
         ];
       }
     }
@@ -337,13 +356,14 @@ function findExhaustiveSplits(token) {
 
 function detectImpliedFieldFromPhrasing(question) {
   const q = question.toLowerCase();
+  if (/\b(transaction|transactionid|txn|trx)\b/i.test(q)) return 'transaction.transaction_id';
   if (/\b(sales\s*order|order|so)\b/i.test(q)) return 'order.sales_order';
   if (/\b(material|mat)\b/i.test(q)) return 'order.material';
-  if (/\b(transaction|txn|trx)\b/i.test(q)) return 'transaction.transaction_id';
+  if (/\b(integration\s*flow|flowname|flow)\b/i.test(q)) return 'IntegrationFlowName';
   if (/\b(external|ext)\b/i.test(q)) return 'external_id';
   if (/\b(production|prd)\b/i.test(q)) return 'production_id';
-  if (/\b(correlation|corr)\b/i.test(q)) return 'correlationID';
-  if (/\b(message\s*guid|guid|msg)\b/i.test(q)) return 'msgGUID';
+  if (/\b(correlation|corr|correlationid)\b/i.test(q)) return 'correlationID';
+  if (/\b(message\s*guid|guid|msgguid)\b/i.test(q)) return 'msgGUID';
   if (/\b(client|clientid)\b/i.test(q)) return 'CustomHeaderProperties.ClientId';
   if (/\b(header|customheader)\b/i.test(q)) return 'customHeader.id';
   return null;
@@ -367,6 +387,9 @@ async function extractTokensWithGroq(question) {
     });
 
     if (!response.ok) {
+      if (response.status === 429) {
+        await new Promise(r => setTimeout(r, 2000));
+      }
       return null;
     }
 
@@ -383,22 +406,29 @@ async function validateQuestionStageA(question) {
   const impliedField = detectImpliedFieldFromPhrasing(question);
   const groqResult = await extractTokensWithGroq(question);
 
-  // Extract candidate tokens using Groq + regex fallback
   let rawTokens = [];
   if (groqResult && Array.isArray(groqResult.tokens) && groqResult.tokens.length > 0) {
-    rawTokens = groqResult.tokens.map(t => typeof t === 'string' ? { value: t, impliedField } : { value: t.value, impliedField: t.impliedField || impliedField });
+    rawTokens = groqResult.tokens.map(t => {
+      const val = cleanToken(typeof t === 'string' ? t : t.value);
+      const imp = (typeof t === 'object' && t.impliedField) ? t.impliedField : impliedField;
+      return { value: val, impliedField: imp };
+    });
   } else {
-    // Regex heuristics for tokens
     const words = question.match(/[A-Za-z0-9_.-]{3,}/g) || [];
-    const stopWords = new Set(['what', 'when', 'where', 'which', 'status', 'happened', 'show', 'find', 'logs', 'with', 'from', 'today', 'failed', 'yesterday', 'completed', 'error']);
-    rawTokens = words.filter(w => !stopWords.has(w.toLowerCase())).map(w => ({ value: w, impliedField }));
+    const stopWords = new Set(['what', 'whats', 'when', 'where', 'which', 'status', 'happened', 'show', 'find', 'logs', 'with', 'from', 'today', 'failed', 'yesterday', 'completed', 'error', 'did', 'the', 'of', 'for', 'transaction', 'transactionid']);
+    rawTokens = words
+      .map(w => cleanToken(w))
+      .filter(w => w && !stopWords.has(w.toLowerCase()))
+      .map(w => ({ value: w, impliedField }));
   }
+
+  rawTokens = rawTokens.filter(t => Boolean(t.value));
 
   if (rawTokens.length === 0) {
     return {
       status: 'ok',
       issue: 'none_found',
-      candidates: [{ token: question, classification: 'valid_match', field: 'query_string' }]
+      candidates: [{ token: cleanToken(question), classification: 'valid_match', field: 'query_string' }]
     };
   }
 
@@ -407,31 +437,61 @@ async function validateQuestionStageA(question) {
   let concatenatedPieces = null;
 
   for (const item of rawTokens) {
-    const val = item.value.trim().replace(/^['"`]|['"`]$/g, '');
+    const val = cleanToken(item.value);
     if (!val) continue;
 
-    // Check single match in registry
-    const match = findRegistryMatch(val);
     const itemImpliedField = item.impliedField || impliedField;
+    const impliedReg = itemImpliedField ? findRegistryEntryByField(itemImpliedField) : null;
+
+    // Check if token matches the intended / implied field first
+    if (impliedReg) {
+      const rxImplied = new RegExp(impliedReg.regex, 'i');
+      if (rxImplied.test(val)) {
+        processedCandidates.push({
+          token: val,
+          field: impliedReg.field,
+          name: impliedReg.name,
+          classification: 'valid_match',
+          confidence: 0.98
+        });
+        continue;
+      }
+
+      if (val.length < (impliedReg.minLength || impliedReg.exampleLength) && /^[0-9a-fA-F]+$/.test(val)) {
+        processedCandidates.push({
+          token: val,
+          field: impliedReg.field,
+          name: impliedReg.name,
+          closestField: impliedReg.field,
+          classification: 'partial',
+          confidence: 0.85
+        });
+        continue;
+      }
+    }
+
+    // Check single match in entire registry
+    const match = findRegistryMatch(val);
 
     if (match) {
-      // Check cross-field mismatch
-      if (itemImpliedField && itemImpliedField !== 'unknown' && match.field !== itemImpliedField) {
-        // Check if val fits the implied field as well
-        const impliedReg = ID_PATTERN_REGISTRY.find(r => r.field === itemImpliedField);
-        const matchesImplied = impliedReg && new RegExp(impliedReg.regex, 'i').test(val);
+      if (impliedReg && match.field !== impliedReg.field) {
+        const matchesImplied = new RegExp(impliedReg.regex, 'i').test(val);
         if (!matchesImplied) {
           crossFieldMismatch = {
             token: val,
             matchedField: match.field,
-            impliedField: itemImpliedField,
-            message: `That value looks like a ${match.field}, not a ${itemImpliedField}. Did you mean to search by ${match.field}?`
+            matchedFieldName: match.entry.name || match.field,
+            impliedField: impliedReg.field,
+            impliedFieldName: impliedReg.name || impliedReg.field,
+            expectedFormat: impliedReg.formatDescription,
+            message: `The value '${val}' looks like a ${match.entry.name || match.field}, not a ${impliedReg.name || impliedReg.field} (which expects ${impliedReg.formatDescription}). Did you mean to search by ${match.entry.name || match.field} instead?`
           };
         }
       }
       processedCandidates.push({
         token: val,
         field: match.field,
+        name: match.entry.name,
         classification: 'valid_match',
         confidence: 0.95
       });
@@ -446,20 +506,18 @@ async function validateQuestionStageA(question) {
       continue;
     }
 
-    // Check partial match
-    const closest = findClosestRegistryEntry(val);
-    if (closest && val.length < (closest.minLength || closest.exampleLength)) {
+    if (impliedReg && val.length < (impliedReg.minLength || impliedReg.exampleLength)) {
       processedCandidates.push({
         token: val,
-        field: closest.field,
-        closestField: closest.field,
+        field: impliedReg.field,
+        name: impliedReg.name,
+        closestField: impliedReg.field,
         classification: 'partial',
         confidence: 0.7
       });
       continue;
     }
 
-    // Mismatched / Unknown format
     processedCandidates.push({
       token: val,
       field: itemImpliedField || 'unknown',
@@ -468,7 +526,6 @@ async function validateQuestionStageA(question) {
     });
   }
 
-  // Determine issue
   if (crossFieldMismatch) {
     return {
       status: 'needs_clarification',
@@ -497,7 +554,6 @@ async function validateQuestionStageA(question) {
     };
   }
 
-  // All tokens mismatched
   const failedToken = processedCandidates[0]?.token || question;
   return {
     status: 'failed',
@@ -508,28 +564,28 @@ async function validateQuestionStageA(question) {
 }
 
 async function searchIdentifierInEs(token, field, isPartial = false, esIndex = 'syngenta-message-logs') {
-  const cleanVal = token.trim();
+  const cleanVal = cleanToken(token);
   const lowerVal = cleanVal.toLowerCase();
   const upperVal = cleanVal.toUpperCase();
 
   if (isPartial) {
     const wildcardQueries = [
-      { wildcard: { "CorrelationId.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "correlationID.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "MessageGuid.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "msgGUID.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "TransactionId.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "transaction.transaction_id.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "order.sales_order.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "order.material.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "external_id.keyword": { value: `*${cleanVal}*`, case_insensitive: true } } },
-      { query_string: { query: `*${cleanVal}* OR *${lowerVal}* OR *${upperVal}*`, analyze_wildcard: true } }
+      { wildcard: { "transaction.transaction_id.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { wildcard: { "TransactionId.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { wildcard: { "correlationID.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { wildcard: { "CorrelationId.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { wildcard: { "MessageGuid.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { wildcard: { "msgGUID.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { wildcard: { "order.sales_order.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { wildcard: { "order.material.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { wildcard: { "external_id.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
+      { query_string: { query: `${cleanVal}* OR ${lowerVal}* OR ${upperVal}*`, analyze_wildcard: true } }
     ];
 
     if (field && field !== 'unknown' && field !== 'query_string') {
       wildcardQueries.unshift(
-        { wildcard: { [`${field}.keyword`]: { value: `*${cleanVal}*`, case_insensitive: true } } },
-        { wildcard: { [field]: { value: `*${cleanVal}*`, case_insensitive: true } } }
+        { wildcard: { [`${field}.keyword`]: { value: `${cleanVal}*`, case_insensitive: true } } },
+        { wildcard: { [field]: { value: `${cleanVal}*`, case_insensitive: true } } }
       );
     }
 
@@ -549,12 +605,12 @@ async function searchIdentifierInEs(token, field, isPartial = false, esIndex = '
     });
   } else {
     const exactShould = [
+      { term: { "transaction.transaction_id.keyword": { value: cleanVal, case_insensitive: true } } },
+      { term: { "TransactionId.keyword": { value: cleanVal, case_insensitive: true } } },
       { term: { "CorrelationId.keyword": { value: cleanVal, case_insensitive: true } } },
       { term: { "correlationID.keyword": { value: cleanVal, case_insensitive: true } } },
       { term: { "MessageGuid.keyword": { value: cleanVal, case_insensitive: true } } },
       { term: { "msgGUID.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "TransactionId.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "transaction.transaction_id.keyword": { value: cleanVal, case_insensitive: true } } },
       { term: { "order.sales_order.keyword": { value: cleanVal, case_insensitive: true } } },
       { term: { "order.material.keyword": { value: cleanVal, case_insensitive: true } } },
       { term: { "external_id.keyword": { value: cleanVal, case_insensitive: true } } },
@@ -585,13 +641,12 @@ async function searchIdentifierInEs(token, field, isPartial = false, esIndex = '
 
     const hitsCount = result.hits?.total?.value !== undefined ? result.hits.total.value : (result.hits?.hits?.length || 0);
 
-    // If 0 hits, try wildcard search as fallback before declaring 0 hits
     if (hitsCount === 0) {
-      console.log(`0 exact hits for "${cleanVal}". Executing wildcard fallback search...`);
+      console.log(`0 exact hits for "${cleanVal}". Executing prefix/wildcard fallback search...`);
       const wildcardFallback = {
         query: {
           query_string: {
-            query: `*${cleanVal}* OR *${lowerVal}* OR *${upperVal}*`,
+            query: `${cleanVal}* OR ${lowerVal}* OR ${upperVal}*`,
             analyze_wildcard: true
           }
         },
@@ -608,6 +663,108 @@ async function searchIdentifierInEs(token, field, isPartial = false, esIndex = '
     }
 
     return result;
+  }
+}
+
+// -------------------------------------------------------------
+// Natural Language User-Facing Clarification & Explanation Generator
+// -------------------------------------------------------------
+async function generateUserFacingClarification({ question, context, outcomeType, previousContext }) {
+  try {
+    const prompt = `You are a helpful, professional conversational AI assistant for an enterprise SAP integration and logistics monitoring system.
+The user asked: "${question}"
+
+Investigation outcome:
+Type: ${outcomeType}
+Context: ${JSON.stringify(context, null, 2)}
+${previousContext ? `Previous turn context / candidates:\n${JSON.stringify(previousContext, null, 2)}\n` : ''}
+
+CRITICAL RULES:
+1. Speak directly to the user in a natural, friendly, non-technical conversational tone (1 to 3 clear sentences).
+2. CONCRETE VALUES REQUIREMENT: Always include the EXACT, complete, copy-pasteable identifier values found in the context (e.g. full 32-character transaction ID, full piece values, or matching flow names). Never output vague phrases like "provide a date or flow name" when specific candidate values or pieces are present in context.
+3. CONCATENATED IDs (Type: concatenated_multi_piece):
+   - You MUST explicitly print BOTH extracted piece values in full! (e.g. "I found two separate identifiers in your question: 'c972f4321692472884d4ba088e1c2923' and 'ee537d7a85704c72aed6043b8bbf03a9'").
+   - State the status of EACH piece independently based on the context (e.g. which one grounded to a completed record, which one is ambiguous, or which one was not found).
+4. PARTIAL / TRUNCATED IDs (Type: partial_underspecified):
+   - State that the partial value matched complete records in the database.
+   - Print the FULL, complete matching identifier string(s) from "matchedFullValues" so the user can see and copy it.
+5. CROSS-FIELD MISMATCH (Type: cross_field_mismatch):
+   - Name the actual field it matches (e.g. Integration Flow Name).
+   - State the expected format for the original field (e.g. 32-character hexadecimal ID).
+6. NEVER mention technical database internals like "regex", "ID_PATTERN_REGISTRY", "Stage A", "Stage B", "Elasticsearch DSL", or raw code field paths like "transaction.transaction_id".
+
+Output ONLY the plain text response without markdown quotes.`;
+
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: 'openai/gpt-oss-20b',
+        messages: [
+          { role: 'system', content: 'You are a helpful enterprise conversational AI assistant. Return ONLY plain text conversational responses with concrete identifier values.' },
+          { role: 'user', content: prompt }
+        ]
+      })
+    });
+
+    if (!response.ok) {
+      if (response.status === 429) {
+        await new Promise(r => setTimeout(r, 2500));
+      }
+      return null;
+    }
+    const data = await response.json();
+    return cleanMarkdown(data.choices[0].message.content).replace(/^"|"$/g, '').trim();
+  } catch (err) {
+    console.error('Error generating user-facing clarification:', err.message);
+    return null;
+  }
+}
+
+async function matchFollowUpWithPreviousCandidates({ question, previousCandidates, previousQuestion }) {
+  try {
+    const cleanQ = cleanToken(question);
+    const prompt = `The user was previously asked to clarify between these candidate records:
+${JSON.stringify(previousCandidates, null, 2)}
+
+Original Question: "${previousQuestion}"
+User's Follow-up Response: "${cleanQ}"
+
+Your task:
+Analyze if the user's follow-up response (such as a date, time, flow name, reference, or full value) points to one of the candidate records above.
+
+Return strict JSON ONLY:
+{
+  "matchedCorrelationId": "<correlationId from candidate list if matched, else null>",
+  "confidence": <number between 0 and 1>,
+  "isNewQuestion": <true if user changed topic, false if answering clarification>
+}`;
+
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: 'openai/gpt-oss-20b',
+        messages: [
+          { role: 'system', content: 'You are an intelligent intent matcher. Output ONLY strict JSON.' },
+          { role: 'user', content: prompt }
+        ]
+      })
+    });
+
+    if (!response.ok) return null;
+    const data = await response.json();
+    const clean = cleanMarkdown(data.choices[0].message.content);
+    return JSON.parse(clean);
+  } catch (err) {
+    console.warn('Error matching follow-up with previous candidates:', err.message);
+    return null;
   }
 }
 
@@ -634,10 +791,7 @@ async function translateErrorForUser(rawError, attemptedQuery) {
       })
     });
 
-    if (!response.ok) {
-      return 'The search query encountered an issue while retrieving correlated log data.';
-    }
-
+    if (!response.ok) return 'The search query encountered an issue while retrieving correlated log data.';
     const data = await response.json();
     return data.choices[0].message.content.trim();
   } catch (err) {
@@ -647,55 +801,58 @@ async function translateErrorForUser(rawError, attemptedQuery) {
 }
 
 async function summarizeResults(userQuestion, esResponse) {
-  try {
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-20b',
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a helpful assistant. Given a user\'s question and the raw Elasticsearch JSON results, answer the question in one or two plain, direct sentences. No JSON, no markdown, no field names, just a natural language answer a non-technical person would understand. If results are empty, say no matching data was found.'
-          },
-          {
-            role: 'user',
-            content: `Question: ${userQuestion}\n\nElasticsearch results: ${JSON.stringify(esResponse)}`
-          }
-        ]
-      })
-    });
+  let attempt = 1;
+  while (attempt <= 2) {
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-20b',
+          messages: [
+            {
+              role: 'system',
+              content: 'You are a helpful assistant. Given a user\'s question and the raw Elasticsearch JSON results, answer the question in one or two plain, direct sentences. No JSON, no markdown, no field names, just a natural language answer a non-technical person would understand. If results are empty, say no matching data was found.'
+            },
+            {
+              role: 'user',
+              content: `Question: ${userQuestion}\n\nElasticsearch results: ${JSON.stringify(esResponse)}`
+            }
+          ]
+        })
+      });
 
-    if (!response.ok) {
-      console.warn(`Groq summarization failed with status ${response.status}`);
+      if (!response.ok) {
+        if (response.status === 429 && attempt === 1) {
+          console.warn('Groq 429 rate limit during summarization. Backing off 3s...');
+          await new Promise(r => setTimeout(r, 3000));
+          attempt++;
+          continue;
+        }
+        return null;
+      }
+
+      const data = await response.json();
+      return data.choices[0].message.content.trim();
+    } catch (err) {
+      console.error('Error during Groq summarization:', err.message);
       return null;
     }
-
-    const data = await response.json();
-    return data.choices[0].message.content.trim();
-  } catch (err) {
-    console.error('Error during Groq summarization:', err.message);
-    return null;
   }
+  return null;
 }
 
 function hasLogStartRelativeRange(obj) {
   if (!obj || typeof obj !== 'object') return false;
   if (obj.LogStart && typeof obj.LogStart === 'object') {
     const gteVal = obj.LogStart.gte;
-    if (typeof gteVal === 'string' && gteVal.startsWith('now-')) {
-      return true;
-    }
+    if (typeof gteVal === 'string' && gteVal.startsWith('now-')) return true;
   }
   for (const key of Object.keys(obj)) {
-    if (typeof obj[key] === 'object') {
-      if (hasLogStartRelativeRange(obj[key])) {
-        return true;
-      }
-    }
+    if (typeof obj[key] === 'object' && hasLogStartRelativeRange(obj[key])) return true;
   }
   return false;
 }
@@ -711,9 +868,7 @@ function widenLogStartRange(obj) {
     }
   }
   for (const key of Object.keys(obj)) {
-    if (typeof obj[key] === 'object') {
-      widenLogStartRange(obj[key]);
-    }
+    if (typeof obj[key] === 'object') widenLogStartRange(obj[key]);
   }
 }
 
@@ -741,7 +896,7 @@ async function executeStepWithRetry(userPrompt, systemPrompt, indexName, allowWi
   let responseText = '';
   let lastError = null;
 
-  while (attempt <= 2) {
+  while (attempt <= 3) {
     console.log(`\n--- Attempt ${attempt} ---`);
     console.log(`Prompt: "${currentPrompt}"`);
 
@@ -762,25 +917,29 @@ async function executeStepWithRetry(userPrompt, systemPrompt, indexName, allowWi
       });
 
       if (!response.ok) {
+        if (response.status === 429) {
+          console.warn(`Groq 429 Rate Limit encountered. Backing off 3.5s...`);
+          await new Promise(r => setTimeout(r, 3500));
+          attempt++;
+          continue;
+        }
         const errorText = await response.text();
         throw new Error(`Groq API returned status ${response.status}: ${errorText}`);
       }
 
       const data = await response.json();
       responseText = data.choices[0].message.content;
-      console.log(`Groq response:`, responseText);
-
       const cleanText = cleanMarkdown(responseText);
       esQuery = sanitizeEsQuery(JSON.parse(cleanText));
     } catch (parseErr) {
       console.error(`JSON Parse/Groq API error (attempt ${attempt}):`, parseErr.message);
       lastError = parseErr;
-      if (attempt === 1) {
+      if (attempt <= 2) {
         attempt++;
         currentPrompt = `${userPrompt}\n\nYour previous response failed to parse as JSON. Error: ${parseErr.message}. Please output ONLY valid JSON without markdown formatting, backticks, or explanation.`;
         continue;
       } else {
-        const err = new Error(`Failed to parse Groq response as JSON on second attempt: ${parseErr.message}`);
+        const err = new Error(`Failed to parse Groq response as JSON on retry: ${parseErr.message}`);
         err.statusCode = 400;
         err.rawResponse = responseText;
         throw err;
@@ -823,7 +982,7 @@ async function executeStepWithRetry(userPrompt, systemPrompt, indexName, allowWi
       console.error(`Elasticsearch execution error (attempt ${attempt}):`, esErr);
       lastError = esErr;
 
-      if (attempt === 1) {
+      if (attempt <= 2) {
         attempt++;
         let errorDescription = esErr.message;
         if (esErr.meta && esErr.meta.body) {
@@ -862,32 +1021,65 @@ function getNestedField(obj, path) {
   return current;
 }
 
-function summarizeHit(hit, matchedField, matchedValue) {
-  const src = hit._source || {};
-  const corrId = src.CorrelationId || src.correlationId || src.CorrelationID || src.correlationID || hit._id;
-  const logType = src.log_type || src.IntegrationFlowName || src.LogLevel || src.level || src['transaction.type'] || 'Log';
-  const timestamp = src.timestamp || src.LogStart || src.LogEnd || (src.CustomHeaderProperties && src.CustomHeaderProperties.TimeStamp) || 'N/A';
-  let val = matchedValue;
-  if (!val && matchedField) {
-    val = getNestedField(src, matchedField);
+function deduplicateHitsByCorrelationId(hits, matchedField, matchedValue) {
+  const map = new Map();
+  for (const hit of hits) {
+    const src = hit._source || {};
+    const corrId = src.CorrelationId || src.correlationId || src.CorrelationID || src.correlationID || hit._id;
+    if (!corrId) continue;
+
+    const timestamp = src.timestamp || src.LogStart || src.LogEnd || (src.CustomHeaderProperties && src.CustomHeaderProperties.TimeStamp) || 'Unknown';
+    const logType = src.log_type || src.IntegrationFlowName || src.LogLevel || src.level || 'Unknown';
+    const val = matchedValue || (matchedField ? getNestedField(src, matchedField) : null) || src.order?.sales_order || src.order?.material || src.transaction?.transaction_id || src.TransactionId || corrId;
+
+    if (!map.has(corrId)) {
+      map.set(corrId, {
+        correlationId: corrId,
+        field: matchedField || 'identifier',
+        value: val || 'N/A',
+        log_type: logType,
+        timestamp: timestamp,
+        firstHit: hit
+      });
+    } else {
+      const existing = map.get(corrId);
+      if (existing.timestamp === 'Unknown' || (timestamp !== 'Unknown' && new Date(timestamp) < new Date(existing.timestamp))) {
+        existing.timestamp = timestamp;
+      }
+    }
   }
-  if (!val) {
-    val = src.order?.sales_order || src.order?.material || src.transaction?.transaction_id || src.TransactionId || corrId;
-  }
-  return {
-    field: matchedField || 'identifier',
-    matched_value: val || 'N/A',
-    value: val || 'N/A',
-    log_type: logType,
-    timestamp: timestamp,
-    correlationId: corrId
-  };
+  return Array.from(map.values());
 }
 
-// -------------------------------------------------------------
-// Core Pipeline Processor (Supports SSE streaming & JSON responses)
-// -------------------------------------------------------------
-async function processPipeline({ question, resolvedCorrelationId, onStageUpdate, ES_INDEX }) {
+function extractFullMatchingValues(hits, field) {
+  const values = new Set();
+  for (const hit of hits) {
+    const src = hit._source || {};
+    const candidates = [
+      src.transaction?.transaction_id,
+      src.TransactionId,
+      src.correlationID,
+      src.CorrelationId,
+      src.msgGUID,
+      src.MessageGuid,
+      src.order?.sales_order,
+      src.order?.material,
+      src.external_id,
+      src.production_id,
+      src.IntegrationFlowName,
+      field ? getNestedField(src, field) : null
+    ];
+    for (const c of candidates) {
+      if (c && typeof c === 'string' && c.trim()) {
+        values.add(c.trim());
+      }
+    }
+  }
+  return Array.from(values);
+}
+
+// Core Pipeline Processor
+async function processPipeline({ question, resolvedCorrelationId, conversationContext, onStageUpdate, ES_INDEX }) {
   const pipelineTrace = [];
   const failures = [];
   const results = [];
@@ -908,14 +1100,32 @@ async function processPipeline({ question, resolvedCorrelationId, onStageUpdate,
     return item;
   }
 
-  // Handle direct Correlation ID
-  if (resolvedCorrelationId) {
-    recordStage('validation', 'ok', 'Correlation ID supplied directly from user selection.', { correlationId: resolvedCorrelationId });
-    recordStage('grounding', 'ok', `Correlation ID ${resolvedCorrelationId} selected.`, { correlationId: resolvedCorrelationId });
+  let activeCorrelationId = resolvedCorrelationId;
+  if (!activeCorrelationId && conversationContext?.previousCandidates && conversationContext.previousCandidates.length > 0) {
+    recordStage('grounding', 'running', 'Checking follow-up context against previous candidates...');
+    const matchResult = await matchFollowUpWithPreviousCandidates({
+      question,
+      previousCandidates: conversationContext.previousCandidates,
+      previousQuestion: conversationContext.previousQuestion
+    });
+
+    if (matchResult && matchResult.matchedCorrelationId) {
+      activeCorrelationId = matchResult.matchedCorrelationId;
+      recordStage('grounding', 'ok', `Matched follow-up reply to correlation ID ${activeCorrelationId}`, { matchedCorrelationId: activeCorrelationId });
+    }
+  }
+
+  if (activeCorrelationId) {
+    recordStage('validation', 'ok', 'Correlation ID resolved from user context.', { correlationId: activeCorrelationId });
+    recordStage('grounding', 'ok', `Correlation ID ${activeCorrelationId} selected.`, { correlationId: activeCorrelationId });
+
+    const effectiveQuestion = (conversationContext?.previousQuestion && question.length < 40)
+      ? `${conversationContext.previousQuestion} (Clarification: ${question})`
+      : question;
 
     const singleResult = await runCorrelationAndSummarization({
-      question,
-      correlationId: resolvedCorrelationId,
+      question: effectiveQuestion,
+      correlationId: activeCorrelationId,
       recordStage,
       ES_INDEX
     });
@@ -928,18 +1138,17 @@ async function processPipeline({ question, resolvedCorrelationId, onStageUpdate,
 
     return {
       success: singleResult.success,
+      status: singleResult.success ? 'ok' : 'failed',
       results,
       failures,
       pipelineTrace,
+      summary: singleResult.summary || (singleResult.success ? 'Query completed.' : singleResult.error),
       ...(singleResult.query && { query: singleResult.query }),
-      ...(singleResult.esResult && { resultsData: singleResult.esResult }),
-      ...(singleResult.summary && { summary: singleResult.summary })
+      ...(singleResult.esResult && { resultsData: singleResult.esResult })
     };
   }
 
-  // -------------------------------------------------------------
   // STAGE A — Structural Validation (no DB call)
-  // -------------------------------------------------------------
   recordStage('validation', 'running', 'Validating identifier formats against static pattern registry...');
   const validation = await validateQuestionStageA(question);
 
@@ -952,11 +1161,21 @@ async function processPipeline({ question, resolvedCorrelationId, onStageUpdate,
       nextAction: `Confirm if you want to search by ${validation.crossFieldMismatch?.matchedField} instead.`
     });
     recordStage('validation', 'needs_clarification', validation.clarificationMessage, validation, diag);
+
+    const chatClarification = await generateUserFacingClarification({
+      question,
+      context: { crossFieldMismatch: validation.crossFieldMismatch, candidates: validation.candidates },
+      outcomeType: 'cross_field_mismatch',
+      previousContext: conversationContext
+    }) || validation.clarificationMessage;
+
     return {
       success: false,
+      status: 'needs_clarification',
       needsClarification: true,
       stage: 'validation',
-      message: validation.clarificationMessage,
+      message: chatClarification,
+      summary: chatClarification,
       diagnostic: diag,
       pipelineTrace,
       results,
@@ -973,46 +1192,56 @@ async function processPipeline({ question, resolvedCorrelationId, onStageUpdate,
       nextAction: 'Please verify the identifier format (e.g. Sales Order: 10 digits/SO-, Material: MAT-, CorrelationId: UUID).'
     });
     recordStage('validation', 'failed', validation.clarificationMessage, validation, diag);
+
+    const chatExplanation = await generateUserFacingClarification({
+      question,
+      context: { candidates: validation.candidates, failureReason: 'Unmatched format across all known ID formats' },
+      outcomeType: 'invalid_format',
+      previousContext: conversationContext
+    }) || `I could not recognize a valid identifier in your question. Please check the ID format and try again.`;
+
     return {
       success: false,
+      status: 'failed',
       stage: 'validation',
-      error: validation.clarificationMessage,
+      error: chatExplanation,
+      summary: chatExplanation,
       diagnostic: diag,
       pipelineTrace,
       results,
-      failures: [{ stage: 'validation', diagnostic: diag, message: validation.clarificationMessage }]
+      failures: [{ stage: 'validation', diagnostic: diag, message: chatExplanation }]
     };
   }
 
-  recordStage('validation', 'ok', validation.isConcatenated ? `Concatenated string split into ${validation.candidates.length} valid identifier pieces.` : 'Identifier validated successfully against pattern registry.', {
+  recordStage('validation', 'ok', validation.isConcatenated ? `Concatenated string split into ${validation.candidates.length} valid identifier pieces: ${validation.candidates.map(c => c.token).join(' and ')}` : 'Identifier validated successfully against pattern registry.', {
     candidates: validation.candidates,
     isConcatenated: validation.isConcatenated
   });
 
-  // -------------------------------------------------------------
   // STAGE B — Grounding Search (DB) per candidate piece
-  // -------------------------------------------------------------
   const candidatesToGround = validation.candidates.filter(c => c.classification === 'valid_match' || c.classification === 'partial');
 
   if (candidatesToGround.length === 0) {
-    // General aggregation question with no specific identifier
     recordStage('grounding', 'ok', 'General question detected. Executing broad query directly.');
     const singleResult = await runDirectEsQuery({ question, recordStage, ES_INDEX });
     if (singleResult.success) results.push(singleResult);
     else failures.push(singleResult);
     return {
       success: singleResult.success,
+      status: singleResult.success ? 'ok' : 'failed',
       results,
       failures,
       pipelineTrace,
+      summary: singleResult.summary,
       ...(singleResult.query && { query: singleResult.query }),
-      ...(singleResult.esResult && { resultsData: singleResult.esResult }),
-      ...(singleResult.summary && { summary: singleResult.summary })
+      ...(singleResult.esResult && { resultsData: singleResult.esResult })
     };
   }
 
+  const pieceOutcomes = [];
+
   for (const candidate of candidatesToGround) {
-    const candidateValue = candidate.token;
+    const candidateValue = cleanToken(candidate.token);
     const isPartial = candidate.classification === 'partial';
     recordStage('grounding', 'running', `Grounding search in ${ES_INDEX} for ${candidate.field}: "${candidateValue}"...`);
 
@@ -1029,104 +1258,46 @@ async function processPipeline({ question, resolvedCorrelationId, onStageUpdate,
         rawError: dbErr
       });
       recordStage('grounding', 'failed', `Grounding search error for "${candidateValue}": ${dbErr.message}`, { error: dbErr.message }, diag);
-      failures.push({ piece: candidateValue, stage: 'grounding', diagnostic: diag });
+      pieceOutcomes.push({ piece: candidateValue, field: candidate.field, status: 'error', diagnostic: diag, error: dbErr.message });
       continue;
     }
 
-    const hits = esResult.hits?.hits || [];
-    const totalHits = esResult.hits?.total?.value !== undefined ? esResult.hits.total.value : hits.length;
+    const rawHits = esResult.hits?.hits || [];
+    const totalHits = esResult.hits?.total?.value !== undefined ? esResult.hits.total.value : rawHits.length;
 
-    // Check partial search results
-    if (isPartial || esResult.wasWildcardFallback) {
-      if (totalHits === 0) {
-        const diag = createDiagnostic({
-          value: candidateValue,
-          field: candidate.field,
-          stage: 'grounding',
-          reason: `Zero records matched wildcard search for partial value "${candidateValue}" in ${ES_INDEX}.`,
-          nextAction: 'Provide a longer prefix or check if the record exists in the system.'
-        });
-        recordStage('grounding', 'failed', `No records match that partial value "${candidateValue}"`, { candidate }, diag);
-        failures.push({ piece: candidateValue, stage: 'grounding', diagnostic: diag });
-        continue;
-      }
+    const fullMatchingValues = extractFullMatchingValues(rawHits, candidate.field).filter(v => v.toLowerCase().startsWith(candidateValue.toLowerCase()) || v.toLowerCase().includes(candidateValue.toLowerCase()));
 
-      // 1+ hits on partial -> needs_clarification with prompt
-      const summarizedHits = hits.slice(0, 10).map(h => summarizeHit(h, candidate.field, candidateValue));
-      const clarificationMsg = 'Did you mean one of these? Reply with the full value.';
-      recordStage('grounding', 'needs_clarification', clarificationMsg, { options: summarizedHits });
-      return {
-        success: false,
-        needsClarification: true,
-        stage: 'grounding',
-        message: clarificationMsg,
-        options: summarizedHits,
-        pipelineTrace,
-        results,
-        failures
-      };
-    }
+    const dedupedHits = deduplicateHitsByCorrelationId(rawHits, candidate.field, candidateValue);
 
-    // Exact search results
-    if (totalHits === 0) {
+    if (totalHits === 0 || dedupedHits.length === 0) {
       const diag = createDiagnostic({
         value: candidateValue,
         field: candidate.field,
         stage: 'grounding',
-        reason: `Zero hits found after exact and wildcard searches in ${ES_INDEX}.`,
-        nextAction: `Verify that the ${candidate.field} value "${candidateValue}" exists in Elasticsearch.`
+        reason: `Zero records found in ${ES_INDEX} after exact and wildcard searches.`,
+        nextAction: `Verify that the ${candidate.field} value "${candidateValue}" is correct.`
       });
       recordStage('grounding', 'failed', `No record found for "${candidateValue}" on ${candidate.field}`, { candidate: candidateValue }, diag);
-      failures.push({ piece: candidateValue, stage: 'grounding', diagnostic: diag });
+      pieceOutcomes.push({ piece: candidateValue, field: candidate.field, status: 'not_found', diagnostic: diag });
       continue;
     }
 
-    // Check distinct correlation IDs
-    const correlationIdMap = new Map();
-    for (const hit of hits) {
-      const src = hit._source || {};
-      const cId = src.CorrelationId || src.correlationId || src.CorrelationID || src.correlationID;
-      if (cId) {
-        if (!correlationIdMap.has(cId)) correlationIdMap.set(cId, []);
-        correlationIdMap.get(cId).push(hit);
-      }
-    }
-
-    if (correlationIdMap.size > 1) {
-      const summarizedHits = hits.slice(0, 5).map(h => summarizeHit(h, candidate.field, candidateValue));
-      const clarificationMsg = `Multiple records found for "${candidateValue}" with different correlation IDs. Please select one:`;
-      recordStage('grounding', 'needs_clarification', clarificationMsg, { options: summarizedHits });
-      return {
-        success: false,
-        needsClarification: true,
-        stage: 'grounding',
-        message: clarificationMsg,
-        options: summarizedHits,
-        pipelineTrace,
-        results,
-        failures
-      };
-    }
-
-    const resolvedCorr = Array.from(correlationIdMap.keys())[0] || hits[0]._source?.CorrelationId || hits[0]._source?.correlationID;
-    if (!resolvedCorr) {
-      const diag = createDiagnostic({
-        value: candidateValue,
+    if (isPartial || dedupedHits.length > 1) {
+      recordStage('grounding', 'needs_clarification', `Found ${dedupedHits.length} distinct matching records for "${candidateValue}". Natural language clarification needed.`, { options: dedupedHits, fullMatchingValues });
+      pieceOutcomes.push({
+        piece: candidateValue,
         field: candidate.field,
-        stage: 'grounding',
-        reason: `Record matched for "${candidateValue}", but it did not contain a correlationID/CorrelationId join key.`,
-        nextAction: 'Ensure source logs contain a valid CorrelationId field.'
+        status: 'ambiguous',
+        candidates: dedupedHits,
+        fullMatchingValues: fullMatchingValues.length > 0 ? fullMatchingValues : dedupedHits.map(d => d.value),
+        isPartial
       });
-      recordStage('grounding', 'failed', `No correlation ID found in matched document for "${candidateValue}"`, { candidate: candidateValue }, diag);
-      failures.push({ piece: candidateValue, stage: 'grounding', diagnostic: diag });
       continue;
     }
 
+    const resolvedCorr = dedupedHits[0].correlationId;
     recordStage('grounding', 'ok', `Resolved Correlation ID: ${resolvedCorr} for piece "${candidateValue}"`, { correlationId: resolvedCorr, candidate: candidateValue });
 
-    // -------------------------------------------------------------
-    // STAGE C & D — Correlation Query & Summarization for this piece
-    // -------------------------------------------------------------
     const pieceResult = await runCorrelationAndSummarization({
       question,
       correlationId: resolvedCorr,
@@ -1137,21 +1308,135 @@ async function processPipeline({ question, resolvedCorrelationId, onStageUpdate,
 
     if (pieceResult.success) {
       results.push(pieceResult);
+      pieceOutcomes.push({ piece: candidateValue, field: candidate.field, status: 'resolved', correlationId: resolvedCorr, summary: pieceResult.summary, result: pieceResult });
     } else {
       failures.push(pieceResult);
+      pieceOutcomes.push({ piece: candidateValue, field: candidate.field, status: 'failed', error: pieceResult.error, diagnostic: pieceResult.diagnostic });
     }
   }
 
-  const overallSuccess = results.length > 0;
+  const ambiguousPieces = pieceOutcomes.filter(p => p.status === 'ambiguous');
+  const notFoundPieces = pieceOutcomes.filter(p => p.status === 'not_found' || p.status === 'error');
+  const resolvedPieces = pieceOutcomes.filter(p => p.status === 'resolved');
+
+  // Handle Concatenated Queries (Point 1 & Point 4: Always report BOTH pieces)
+  if (validation.isConcatenated && pieceOutcomes.length >= 2) {
+    const allPiecesContext = {
+      isConcatenated: true,
+      pieces: pieceOutcomes.map(p => ({
+        pieceValue: p.piece,
+        field: p.field,
+        status: p.status,
+        summary: p.summary,
+        correlationId: p.correlationId,
+        matchingFullValues: p.fullMatchingValues,
+        candidates: p.candidates ? p.candidates.map(c => ({ log_type: c.log_type, timestamp: c.timestamp, value: c.value })) : undefined,
+        reason: p.diagnostic?.reason
+      }))
+    };
+
+    let chatClarification = await generateUserFacingClarification({
+      question,
+      context: allPiecesContext,
+      outcomeType: 'concatenated_multi_piece',
+      previousContext: conversationContext
+    });
+
+    if (!chatClarification) {
+      const p1 = pieceOutcomes[0];
+      const p2 = pieceOutcomes[1];
+      const p1Msg = p1.status === 'resolved' ? `grounded to a record (summary: ${p1.summary})` : (p1.status === 'ambiguous' ? `matches multiple records (matching IDs: ${p1.fullMatchingValues?.join(', ') || 'multiple'})` : `was not found`);
+      const p2Msg = p2.status === 'resolved' ? `grounded to a record (summary: ${p2.summary})` : (p2.status === 'ambiguous' ? `matches multiple records (matching IDs: ${p2.fullMatchingValues?.join(', ') || 'multiple'})` : `was not found in known records`);
+      chatClarification = `I found two separate identifiers in your question. The first ('${p1.piece}') ${p1Msg}. The second ('${p2.piece}') ${p2Msg}. Could you clarify or confirm these values?`;
+    }
+
+    const allDisambiguationCandidates = [];
+    pieceOutcomes.forEach(p => {
+      if (p.candidates) p.candidates.forEach(c => allDisambiguationCandidates.push(c));
+    });
+
+    return {
+      success: resolvedPieces.length > 0 && ambiguousPieces.length === 0 && notFoundPieces.length === 0,
+      status: (ambiguousPieces.length > 0 || notFoundPieces.length > 0) ? 'needs_clarification' : 'ok',
+      needsClarification: ambiguousPieces.length > 0 || notFoundPieces.length > 0,
+      stage: 'grounding',
+      message: chatClarification,
+      summary: chatClarification,
+      disambiguationCandidates: allDisambiguationCandidates,
+      pipelineTrace,
+      results,
+      failures
+    };
+  }
+
+  // Handle Single Partial / Ambiguous Piece (Point 2: print full matching values)
+  if (ambiguousPieces.length > 0) {
+    const ambPiece = ambiguousPieces[0];
+    const fullValuesList = ambPiece.fullMatchingValues || ambPiece.candidates?.map(c => c.value) || [];
+
+    const chatClarification = await generateUserFacingClarification({
+      question,
+      context: {
+        piece: ambPiece.piece,
+        field: ambPiece.field,
+        isPartial: ambPiece.isPartial,
+        matchedFullValues: fullValuesList,
+        candidates: ambPiece.candidates ? ambPiece.candidates.map(c => ({ log_type: c.log_type, timestamp: c.timestamp, value: c.value })) : undefined
+      },
+      outcomeType: ambPiece.isPartial ? 'partial_underspecified' : 'multi_hit',
+      previousContext: conversationContext
+    }) || (fullValuesList.length > 0
+      ? `I found matching records for partial value '${ambPiece.piece}'. Did you mean full identifier '${fullValuesList[0]}'? Reply to confirm or provide more details.`
+      : `I found multiple matching records for '${ambPiece.piece}'. Could you provide a date or flow name to narrow it down?`);
+
+    return {
+      success: false,
+      status: 'needs_clarification',
+      needsClarification: true,
+      stage: 'grounding',
+      message: chatClarification,
+      summary: chatClarification,
+      disambiguationCandidates: ambPiece.candidates || [],
+      pipelineTrace,
+      results,
+      failures
+    };
+  }
+
+  // If all pieces failed / not found
+  if (resolvedPieces.length === 0) {
+    const notFoundPiece = notFoundPieces[0];
+    const chatError = await generateUserFacingClarification({
+      question,
+      context: { notFoundPieces: notFoundPieces.map(p => ({ piece: p.piece, field: p.field, reason: p.diagnostic?.reason })) },
+      outcomeType: 'not_found',
+      previousContext: conversationContext
+    }) || `No matching records were found for '${notFoundPiece?.piece || question}'. Please verify the identifier and try again.`;
+
+    return {
+      success: false,
+      status: 'failed',
+      stage: 'grounding',
+      error: chatError,
+      summary: chatError,
+      diagnostic: notFoundPiece?.diagnostic,
+      pipelineTrace,
+      results,
+      failures
+    };
+  }
+
+  // Successful resolution
+  const finalSummary = results.map(r => r.summary).filter(Boolean).join('\n\n') || 'Search completed successfully.';
   return {
-    success: overallSuccess,
+    success: true,
+    status: 'ok',
     results,
     failures,
     pipelineTrace,
+    summary: finalSummary,
     ...(results[0]?.query && { query: results[0].query }),
-    ...(results[0]?.esResult && { resultsData: results[0].esResult }),
-    ...(results[0]?.summary && { summary: results[0].summary }),
-    ...(!overallSuccess && failures[0]?.diagnostic && { diagnostic: failures[0].diagnostic })
+    ...(results[0]?.esResult && { resultsData: results[0].esResult })
   };
 }
 
@@ -1197,7 +1482,6 @@ async function runCorrelationAndSummarization({ question, correlationId, pieceVa
     };
   }
 
-  // STAGE D — Summarization
   recordStage('summarization', 'running', 'Generating AI natural language summary...');
   const esResponse = (step2Result.esResult.aggregations && Object.keys(step2Result.esResult.aggregations).length > 0)
     ? step2Result.esResult.aggregations
@@ -1301,11 +1585,9 @@ async function runDirectEsQuery({ question, recordStage, ES_INDEX }) {
   };
 }
 
-// -------------------------------------------------------------
 // HTTP & SSE Streaming Endpoint
-// -------------------------------------------------------------
 app.post('/query', async (req, res) => {
-  const { question, correlationId, resolvedCorrelationId, stream } = req.body;
+  const { question, correlationId, resolvedCorrelationId, conversationContext, stream } = req.body;
   const isSse = stream === true || req.headers.accept === 'text/event-stream';
 
   if (!question || typeof question !== 'string') {
@@ -1324,6 +1606,7 @@ app.post('/query', async (req, res) => {
     return res.status(400).json({
       success: false,
       error: 'Question is required',
+      summary: 'Please enter a question to search.',
       diagnostic: diag,
       pipelineTrace: [{ stage: 'validation', status: 'failed', message: 'Question is required', diagnostic: diag }]
     });
@@ -1346,6 +1629,7 @@ app.post('/query', async (req, res) => {
       const finalResult = await processPipeline({
         question,
         resolvedCorrelationId: resolvedCorrId,
+        conversationContext,
         onStageUpdate,
         ES_INDEX
       });
@@ -1361,16 +1645,16 @@ app.post('/query', async (req, res) => {
         nextAction: 'Check server logs for error details.',
         rawError: unhandledErr
       });
-      res.write(`data: ${JSON.stringify({ event: 'error', data: { success: false, error: unhandledErr.message, diagnostic: diag } })}\n\n`);
+      res.write(`data: ${JSON.stringify({ event: 'error', data: { success: false, error: unhandledErr.message, summary: 'An unexpected server error occurred.', diagnostic: diag } })}\n\n`);
     }
     return res.end();
   }
 
-  // Standard JSON response
   try {
     const finalResult = await processPipeline({
       question,
       resolvedCorrelationId: resolvedCorrId,
+      conversationContext,
       onStageUpdate: null,
       ES_INDEX
     });
@@ -1390,12 +1674,28 @@ app.post('/query', async (req, res) => {
     return res.status(500).json({
       success: false,
       error: err.message,
+      summary: 'An unexpected server error occurred.',
       diagnostic: diag,
       pipelineTrace: [{ stage: 'unknown', status: 'failed', message: err.message, diagnostic: diag }]
     });
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running at http://localhost:${PORT}`);
-});
+// Export helper functions and pattern registry for testing
+module.exports = {
+  app,
+  ID_PATTERN_REGISTRY,
+  cleanToken,
+  findRegistryMatch,
+  findExhaustiveSplits,
+  detectImpliedFieldFromPhrasing,
+  validateQuestionStageA,
+  searchIdentifierInEs,
+  processPipeline
+};
+
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Server running at http://localhost:${PORT}`);
+  });
+}

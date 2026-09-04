@@ -3,7 +3,9 @@ const queryForm = document.getElementById('query-form');
 const questionInput = document.getElementById('question');
 const submitBtn = document.getElementById('submit-btn');
 
-const queryPlaceholder = document.getElementById('query-placeholder');
+const devToggleBtn = document.getElementById('dev-toggle-btn');
+const stepperCard = document.getElementById('stepper-card');
+const queryCard = document.getElementById('query-card');
 const queryCode = document.getElementById('query-code');
 
 const resultsPlaceholder = document.getElementById('results-placeholder');
@@ -16,29 +18,52 @@ const resultTabs = document.getElementById('result-tabs');
 const btnTable = document.getElementById('btn-table');
 const btnJson = document.getElementById('btn-json');
 
-const retryWarning = document.getElementById('retry-warning');
-const retryMsg = document.getElementById('retry-msg');
-const errorBox = document.getElementById('error-box');
-const errorMsg = document.getElementById('error-msg');
-const errorTitle = document.getElementById('error-title');
-
 const summaryHits = document.getElementById('summary-hits');
 const summaryTook = document.getElementById('summary-took');
 
 const summaryBlock = document.getElementById('summary-block');
 const summaryContent = document.getElementById('summary-content');
+const summaryTitleText = document.getElementById('summary-title-text');
 
 const stepperOverallStatus = document.getElementById('stepper-overall-status');
 
 // State Management
 let currentResults = null;
 let currentView = 'table'; // 'table' | 'json'
+let activeConversationContext = null;
+
+// Debug Mode Flag (defaults to false)
+const urlParams = new URLSearchParams(window.location.search);
+let debugMode = urlParams.get('debug') === 'true';
+
+function updateDebugModeUI() {
+  if (debugMode) {
+    stepperCard.classList.remove('hidden');
+    if (queryCode.textContent.trim()) {
+      queryCard.classList.remove('hidden');
+    }
+    devToggleBtn.classList.add('active');
+    devToggleBtn.textContent = 'Dev View: ON';
+  } else {
+    stepperCard.classList.add('hidden');
+    queryCard.classList.add('hidden');
+    devToggleBtn.classList.remove('active');
+    devToggleBtn.textContent = 'Dev View: OFF';
+  }
+}
+updateDebugModeUI();
+
+devToggleBtn.addEventListener('click', () => {
+  debugMode = !debugMode;
+  updateDebugModeUI();
+});
 
 // Helpers Tag clicks
 document.querySelectorAll('.helper-tag').forEach(tag => {
   tag.addEventListener('click', () => {
     questionInput.value = tag.getAttribute('data-query');
     questionInput.focus();
+    activeConversationContext = null;
   });
 });
 
@@ -57,43 +82,35 @@ btnJson.addEventListener('click', () => {
   renderDataView();
 });
 
-// Stepper Management
+// Stepper Management (Dev view only)
 const STAGES = ['validation', 'grounding', 'correlation_query', 'summarization'];
 
 function resetStepper() {
-  stepperOverallStatus.className = 'step-badge badge-running';
-  stepperOverallStatus.textContent = 'Running';
+  if (stepperOverallStatus) {
+    stepperOverallStatus.className = 'step-badge badge-running';
+    stepperOverallStatus.textContent = 'Running';
+  }
 
   STAGES.forEach((stage, idx) => {
     const item = document.getElementById(`step-${stage}`);
     const badge = document.getElementById(`badge-${stage}`);
     const msg = document.getElementById(`msg-${stage}`);
-    const diag = document.getElementById(`diag-${stage}`);
-    const options = document.getElementById(`options-${stage}`);
-    const iconInner = item.querySelector('.step-icon-inner');
+    const iconInner = item ? item.querySelector('.step-icon-inner') : null;
 
-    item.className = 'step-item';
-    badge.className = 'step-badge badge-pending';
-    badge.textContent = 'Pending';
+    if (item) item.className = 'step-item';
+    if (badge) {
+      badge.className = 'step-badge badge-pending';
+      badge.textContent = 'Pending';
+    }
     if (iconInner) iconInner.textContent = idx + 1;
-    if (diag) {
-      diag.classList.add('hidden');
-      diag.innerHTML = '';
-    }
-    if (options) {
-      options.classList.add('hidden');
-      options.innerHTML = '';
-    }
   });
 }
 
 function updateStepperStage(item) {
-  const { stage, status, message, diagnostic, detail, options } = item;
+  const { stage, status, message } = item;
   const stepElem = document.getElementById(`step-${stage}`);
   const badge = document.getElementById(`badge-${stage}`);
   const msg = document.getElementById(`msg-${stage}`);
-  const diagElem = document.getElementById(`diag-${stage}`);
-  const optionsElem = document.getElementById(`options-${stage}`);
 
   if (!stepElem || !badge) return;
 
@@ -112,76 +129,22 @@ function updateStepperStage(item) {
     badge.className = 'step-badge badge-failed';
     badge.textContent = 'Failed';
     if (iconInner) iconInner.textContent = '✕';
-    stepperOverallStatus.className = 'step-badge badge-failed';
-    stepperOverallStatus.textContent = 'Failed';
+    if (stepperOverallStatus) {
+      stepperOverallStatus.className = 'step-badge badge-failed';
+      stepperOverallStatus.textContent = 'Failed';
+    }
   } else if (status === 'needs_clarification') {
     badge.className = 'step-badge badge-clarification';
     badge.textContent = 'Clarification';
     if (iconInner) iconInner.textContent = '?';
-    stepperOverallStatus.className = 'step-badge badge-clarification';
-    stepperOverallStatus.textContent = 'Needs Clarification';
+    if (stepperOverallStatus) {
+      stepperOverallStatus.className = 'step-badge badge-clarification';
+      stepperOverallStatus.textContent = 'Clarification';
+    }
   }
 
   if (message && msg) {
     msg.textContent = message;
-  }
-
-  // Render inline diagnostic if present
-  if (diagnostic && diagElem) {
-    diagElem.classList.remove('hidden');
-    diagElem.innerHTML = `
-      <h5>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-        Diagnostic Information
-      </h5>
-      <div class="diag-grid">
-        <span class="diag-label">Searched Value:</span>
-        <span class="diag-val">${escapeHtml(diagnostic.searchedValue || 'N/A')}</span>
-        <span class="diag-label">Searched Field:</span>
-        <span class="diag-val">${escapeHtml(diagnostic.searchedField || 'unknown')}</span>
-        <span class="diag-label">Stage:</span>
-        <span class="diag-val">${escapeHtml(diagnostic.failedStage || stage)}</span>
-        <span class="diag-label">Specific Reason:</span>
-        <span class="diag-val">${escapeHtml(diagnostic.reason || 'N/A')}</span>
-      </div>
-      <div class="diag-action">
-        <strong>Suggested Action:</strong> ${escapeHtml(diagnostic.nextAction || 'Please check input.')}
-      </div>
-    `;
-  }
-
-  // Render options if present (from disambiguation / partial search)
-  const optionList = options || detail?.options;
-  if (optionList && Array.isArray(optionList) && optionList.length > 0 && optionsElem) {
-    optionsElem.classList.remove('hidden');
-    optionsElem.innerHTML = `
-      <div style="font-weight:600;font-size:12px;color:#92400e;margin-bottom:4px;">Select a matching record to proceed:</div>
-      ${optionList.map((opt, idx) => `
-        <div class="option-card" data-corr="${escapeHtml(opt.correlationId || '')}" data-val="${escapeHtml(opt.value || opt.matched_value || '')}">
-          <div>
-            <strong>${escapeHtml(opt.field || 'field')}:</strong> ${escapeHtml(opt.value || opt.matched_value || 'N/A')}
-            <span class="option-meta">
-              <span>Log: ${escapeHtml(opt.log_type || 'Unknown')}</span>
-              <span>Time: ${escapeHtml(String(opt.timestamp || 'N/A'))}</span>
-            </span>
-          </div>
-          <button class="option-btn">Select</button>
-        </div>
-      `).join('')}
-    `;
-
-    optionsElem.querySelectorAll('.option-card').forEach(card => {
-      card.addEventListener('click', () => {
-        const corr = card.getAttribute('data-corr');
-        const val = card.getAttribute('data-val');
-        if (corr) {
-          executeSearchWithCorrelationId(questionInput.value.trim(), corr);
-        } else if (val) {
-          questionInput.value = val;
-          executeSearchWithCorrelationId(val, null);
-        }
-      });
-    });
   }
 }
 
@@ -190,10 +153,10 @@ queryForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const question = questionInput.value.trim();
   if (!question) return;
-  executeSearchWithCorrelationId(question, null);
+  executeSearch(question);
 });
 
-async function executeSearchWithCorrelationId(question, resolvedCorrelationId) {
+async function executeSearch(question) {
   resetUI();
   resetStepper();
   showLoading(true);
@@ -207,7 +170,7 @@ async function executeSearchWithCorrelationId(question, resolvedCorrelationId) {
       },
       body: JSON.stringify({
         question,
-        correlationId: resolvedCorrelationId,
+        conversationContext: activeConversationContext,
         stream: true
       })
     });
@@ -227,7 +190,7 @@ async function executeSearchWithCorrelationId(question, resolvedCorrelationId) {
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
-      buffer = lines.pop(); // keep partial line in buffer
+      buffer = lines.pop();
 
       for (const line of lines) {
         const trimmed = line.trim();
@@ -247,7 +210,7 @@ async function executeSearchWithCorrelationId(question, resolvedCorrelationId) {
 
   } catch (err) {
     console.error('Error executing query pipeline:', err);
-    showError(err);
+    showChatError(err.summary || err.error || err.message || 'An unexpected error occurred. Please try again.');
   } finally {
     showLoading(false);
   }
@@ -261,43 +224,51 @@ function handleStreamEvent(eventPayload, originalQuestion) {
   } else if (event === 'complete') {
     handlePipelineComplete(data, originalQuestion);
   } else if (event === 'error') {
-    showError(data);
+    showChatError(data.summary || data.error || data.message || 'An unexpected error occurred.');
   }
 }
 
 function handlePipelineComplete(data, originalQuestion) {
-  stepperOverallStatus.className = data.success ? 'step-badge badge-ok' : 'step-badge badge-failed';
-  stepperOverallStatus.textContent = data.success ? 'Completed' : (data.needsClarification ? 'Clarification Required' : 'Failed');
+  if (stepperOverallStatus) {
+    stepperOverallStatus.className = data.success ? 'step-badge badge-ok' : (data.needsClarification ? 'step-badge badge-clarification' : 'step-badge badge-failed');
+    stepperOverallStatus.textContent = data.success ? 'Completed' : (data.needsClarification ? 'Clarification Required' : 'Failed');
+  }
 
-  // Handle Query DSL display
+  // Handle Query DSL display (dev mode)
   const primaryResult = (data.results && data.results[0]) || data;
   if (primaryResult.query) {
-    displayQuery(primaryResult.query);
+    queryCode.innerHTML = syntaxHighlight(primaryResult.query);
+    if (debugMode) queryCard.classList.remove('hidden');
   }
 
-  // Handle Note
-  if (primaryResult.note) {
-    retryWarning.classList.remove('hidden');
-    retryWarning.innerHTML = `<h4>⚠️ Notice</h4><p>${escapeHtml(primaryResult.note)}</p>`;
-  }
+  // Handle User-facing AI Summary / Answer Box
+  const summaryText = data.summary || primaryResult.summary || data.message || (data.success ? 'Search completed.' : 'Unable to complete search.');
+  summaryContent.textContent = summaryText;
+  summaryBlock.classList.remove('hidden');
 
-  // Handle AI Summary
-  if (primaryResult.summary) {
-    summaryContent.textContent = primaryResult.summary;
-    summaryBlock.classList.remove('hidden');
-  } else if (data.summary) {
-    summaryContent.textContent = data.summary;
-    summaryBlock.classList.remove('hidden');
+  if (data.needsClarification) {
+    summaryBlock.className = 'summary-block needs-clarification';
+    summaryTitleText.textContent = 'Clarification Needed';
+    // Save conversation context for follow-up message
+    activeConversationContext = {
+      previousQuestion: originalQuestion,
+      previousCandidates: data.disambiguationCandidates || []
+    };
+  } else if (!data.success) {
+    summaryBlock.className = 'summary-block failed-state';
+    summaryTitleText.textContent = 'Notice';
+    activeConversationContext = null;
   } else {
-    summaryBlock.classList.add('hidden');
+    summaryBlock.className = 'summary-block';
+    summaryTitleText.textContent = 'AI Assistant Answer';
+    activeConversationContext = null;
   }
 
-  // Handle Results Display (Hits / Aggs)
+  // Handle Execution Results Display (Hits / Aggregations)
   const esResult = primaryResult.esResult || primaryResult.resultsData || data.resultsData;
   if (esResult) {
     displayResults(esResult);
   } else if (data.results && data.results.length > 0) {
-    // Combine hits from multiple pieces
     const combinedHits = [];
     data.results.forEach(r => {
       const h = r.esResult?.hits?.hits || [];
@@ -313,52 +284,23 @@ function handlePipelineComplete(data, originalQuestion) {
       });
     }
   }
+}
 
-  // Handle Partial Failures (Concatenated / Multi-piece queries)
-  if (data.failures && data.failures.length > 0) {
-    errorBox.classList.remove('hidden');
-    errorTitle.textContent = data.results && data.results.length > 0 ? 'Partial Execution Notice' : 'Query Failed';
-    
-    let failureHtml = '';
-    data.failures.forEach(f => {
-      const diag = f.diagnostic;
-      if (diag) {
-        failureHtml += `
-          <div style="margin-bottom:8px;">
-            <strong>${escapeHtml(diag.searchedField || 'Identifier')}: "${escapeHtml(diag.searchedValue || '')}"</strong> — ${escapeHtml(diag.reason || f.error || 'Failed')}
-            <br><small style="color:#7f1d1d;">Suggested Action: ${escapeHtml(diag.nextAction || 'Check input.')}</small>
-          </div>
-        `;
-      } else {
-        failureHtml += `<div>${escapeHtml(f.error || f.message || 'One or more pieces failed.')}</div>`;
-      }
-    });
-    errorMsg.innerHTML = failureHtml;
-  }
-
-  // Handle Needs Clarification
-  if (data.needsClarification && data.message) {
-    errorBox.classList.remove('hidden');
-    errorBox.className = 'alert alert-info';
-    errorTitle.textContent = 'Clarification Required';
-    errorMsg.textContent = data.message;
-  }
+function showChatError(message) {
+  summaryBlock.classList.remove('hidden');
+  summaryBlock.className = 'summary-block failed-state';
+  summaryTitleText.textContent = 'Notice';
+  summaryContent.textContent = message;
 }
 
 // UI helper functions
 function resetUI() {
-  errorBox.classList.add('hidden');
-  errorBox.className = 'alert alert-error';
-  errorTitle.textContent = 'Query Failed';
-  retryWarning.classList.add('hidden');
-  retryWarning.innerHTML = `<h4>⚠️ Notice</h4><p id="retry-msg"></p>`;
   resultsPlaceholder.classList.add('hidden');
   resultsSummary.classList.add('hidden');
   resultsTableWrapper.classList.add('hidden');
   resultsJson.classList.add('hidden');
   resultTabs.classList.add('hidden');
-  queryCode.classList.add('hidden');
-  queryPlaceholder.classList.remove('hidden');
+  queryCard.classList.add('hidden');
   if (summaryBlock) {
     summaryBlock.classList.add('hidden');
   }
@@ -367,20 +309,14 @@ function resetUI() {
 function showLoading(isLoading) {
   if (isLoading) {
     submitBtn.disabled = true;
-    submitBtn.innerHTML = `<span class="spinner"></span> &nbsp; Searching...`;
+    submitBtn.innerHTML = `<span class="spinner"></span> &nbsp; Thinking...`;
     resultsLoader.classList.remove('hidden');
     resultsPlaceholder.classList.add('hidden');
   } else {
     submitBtn.disabled = false;
-    submitBtn.innerHTML = `<span class="btn-text">Execute Search</span>`;
+    submitBtn.innerHTML = `<span class="btn-text">Send Question</span>`;
     resultsLoader.classList.add('hidden');
   }
-}
-
-function displayQuery(query) {
-  queryPlaceholder.classList.add('hidden');
-  queryCode.classList.remove('hidden');
-  queryCode.innerHTML = syntaxHighlight(query);
 }
 
 function displayResults(esResponse) {
@@ -529,30 +465,6 @@ function renderAggregations(aggs) {
   }
 
   tableBody.innerHTML = rowsHtml;
-}
-
-function showError(err) {
-  errorBox.classList.remove('hidden');
-  
-  const diag = err.diagnostic;
-  if (diag) {
-    errorTitle.textContent = `Stage ${diag.failedStage || 'Execution'} Failure`;
-    errorMsg.innerHTML = `
-      <div><strong>Reason:</strong> ${escapeHtml(diag.reason || err.message || 'Operation failed')}</div>
-      <div style="margin-top:4px;"><strong>Searched:</strong> ${escapeHtml(diag.searchedField || '')} = ${escapeHtml(diag.searchedValue || '')}</div>
-      <div style="margin-top:6px;font-weight:600;color:#7f1d1d;"><strong>Action:</strong> ${escapeHtml(diag.nextAction || 'Please check input.')}</div>
-    `;
-  } else {
-    errorMsg.textContent = err.message || err.error || 'Server error occurred';
-  }
-
-  if (err.failedQuery) {
-    displayQuery(err.failedQuery);
-  } else if (err.rawResponse) {
-    queryPlaceholder.classList.add('hidden');
-    queryCode.classList.remove('hidden');
-    queryCode.textContent = `Raw response:\n\n${err.rawResponse}`;
-  }
 }
 
 function syntaxHighlight(json) {
