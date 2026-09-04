@@ -21,6 +21,110 @@ const esClient = new Client({
   node: process.env.ES_URL || 'http://localhost:9200'
 });
 
+const ID_PATTERN_REGISTRY = [
+  {
+    field: 'correlationID',
+    regex: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$|^[0-9a-fA-F]{32}$',
+    exampleLength: 36,
+    prefix: 'CORR-',
+    description: 'UUID or 32/36-character hexadecimal correlation identifier (Family 1 & 2 CorrelationId)'
+  },
+  {
+    field: 'msgGUID',
+    regex: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$|^[0-9a-fA-F]{32}$',
+    exampleLength: 36,
+    prefix: 'MSG-',
+    description: 'Message GUID 32/36-character hexadecimal identifier (Family 1 msgGUID or Family 2 MessageGuid)'
+  },
+  {
+    field: 'order.sales_order',
+    regex: '^\\d{10}$|^SO[-_]?\\d+$',
+    exampleLength: 10,
+    prefix: 'SO-',
+    description: '10-digit numeric Sales Order number or SO-prefixed identifier'
+  },
+  {
+    field: 'order.material',
+    regex: '^MAT[-_]?[A-Za-z0-9]+$|^[A-Za-z0-9]{8,18}$',
+    exampleLength: 10,
+    prefix: 'MAT-',
+    description: 'Material code with MAT- prefix or 8-18 character alphanumeric code'
+  },
+  {
+    field: 'transaction.transaction_id',
+    regex: '^TXN[-_]?[A-Za-z0-9]+$|^[0-9a-fA-F-]{32,36}$',
+    exampleLength: 12,
+    prefix: 'TXN-',
+    description: 'Transaction ID with TXN- prefix or 32-36 character identifier (Family 1 transaction_id or Family 2 TransactionId)'
+  },
+  {
+    field: 'external_id',
+    regex: '^EXT[-_]?[A-Za-z0-9]+$|^[A-Za-z0-9]{6,20}$',
+    exampleLength: 10,
+    prefix: 'EXT-',
+    description: 'External reference ID with EXT- prefix or 6-20 alphanumeric characters'
+  },
+  {
+    field: 'production_id',
+    regex: '^PRD[-_]?\\d+$|^\\d{8,12}$',
+    exampleLength: 10,
+    prefix: 'PRD-',
+    description: 'Production ID with PRD- prefix or 8-12 digit number'
+  },
+  {
+    field: 'customHeader.id',
+    regex: '^\\d{1,10}$',
+    exampleLength: 6,
+    prefix: 'HDR-',
+    description: 'Numeric Custom Header ID'
+  },
+  {
+    field: 'CustomHeaderProperties.ClientId',
+    regex: '^CL[-_]?\\d+$|^\\d{3}$|^[A-Za-z0-9]{3,10}$',
+    exampleLength: 3,
+    prefix: 'CL-',
+    description: 'SAP Client ID (e.g. 3-digit numeric client like 100/800 or CL- prefix)'
+  }
+];
+
+const VALIDATION_SYSTEM_PROMPT = `You are a structural identifier validator for an enterprise logistics and SAP integration log system.
+
+You are provided with an ID_PATTERN_REGISTRY defining known identifier formats:
+${JSON.stringify(ID_PATTERN_REGISTRY, null, 2)}
+
+Your task:
+1. Extract every distinct token or term in the user's question that could be an identifier (e.g., sales order, material code, transaction ID, external ID, correlation ID, message GUID, client ID, etc.).
+2. For each token, classify it against the ID_PATTERN_REGISTRY:
+   - "valid_match": Token matches a known pattern regex and format (provide matched field and confidence 0.0-1.0).
+   - "concatenated": Token appears to be two or more identifiers joined together (e.g. "SO1000000001MAT12345678"). Propose possible splits into known patterns in "proposedSplits".
+   - "partial": Token is shorter than any matching pattern or looks like a prefix/truncated ID (e.g. "SO-12", "MAT-45"). Propose the closest matching field in "closestField".
+   - "mismatched": Token doesn't fit any known pattern despite the user's field label (e.g. user asks for "sales order ABC_XYZ" when sales orders are 10-digit numeric).
+   - "none": Token is not an identifier.
+3. Determine the overall issue:
+   - "none": A valid identifier or searchable candidate was found with no structural conflict.
+   - "concatenated": An identifier token appears concatenated and needs splitting clarification.
+   - "partial": An identifier token is partial/truncated and needs disambiguation.
+   - "mismatched": An identifier token format is invalid/mismatched with the requested type.
+   - "none_found": No identifier token was found in the question.
+
+4. If issue is not "none", provide a helpful, concise "clarificationMessage" explaining what is needed or asking the user to confirm/clarify. If issue is "none", clarificationMessage should be empty or omitted.
+
+Output strict JSON ONLY matching this format:
+{
+  "candidates": [
+    {
+      "token": "<extracted token>",
+      "classification": "valid_match" | "concatenated" | "partial" | "mismatched" | "none",
+      "field": "<matched or closest field name>",
+      "confidence": 0.95,
+      "proposedSplits": ["<part1>", "<part2>"],
+      "closestField": "<fieldName>"
+    }
+  ],
+  "issue": "none" | "concatenated" | "partial" | "mismatched" | "none_found",
+  "clarificationMessage": "<human readable clarification if issue != none>"
+}`;
+
 const SYSTEM_PROMPT = `You are an Elasticsearch Query DSL generator.
 
 Convert the user's natural language request into a valid Elasticsearch Query DSL JSON object.
@@ -134,19 +238,104 @@ QUERY GENERATION RULES:
 14. CustomHeaderProperties (Family 2) is a dynamic object, not all records have the same sub-fields, some records have an empty CustomHeaderProperties object. Use an exists query when unsure a sub-field is present.
 
 Return ONLY valid Elasticsearch Query DSL JSON.`;
+
+const STEP2_SYSTEM_PROMPT = SYSTEM_PROMPT + `
+
+Step 2 Specific Instructions:
+- You must build an Elasticsearch query filtering CorrelationId.keyword (or correlationID.keyword) to the resolved Correlation ID.
+- Narrow the query by log_type.keyword and message content based on the question intent if applicable.
+- If the question is about status/lifecycle, sort the results by Timestamp ascending (timestamp.keyword is invalid, sort by Timestamp field directly).`;
+
 function cleanMarkdown(text) {
   let cleanText = text.trim();
-  // Strip starting ```json or ```
   if (cleanText.startsWith('```json')) {
     cleanText = cleanText.substring(7);
   } else if (cleanText.startsWith('```')) {
     cleanText = cleanText.substring(3);
   }
-  // Strip ending ```
   if (cleanText.endsWith('```')) {
     cleanText = cleanText.substring(0, cleanText.length - 3);
   }
   return cleanText.trim();
+}
+
+async function validateIdentifierWithGroq(question) {
+  let attempt = 1;
+  let currentPrompt = question;
+  let responseText = '';
+
+  while (attempt <= 2) {
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-20b',
+          messages: [
+            { role: 'system', content: VALIDATION_SYSTEM_PROMPT },
+            { role: 'user', content: currentPrompt }
+          ]
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Groq API returned status ${response.status}: ${errorText}`);
+      }
+
+      const data = await response.json();
+      responseText = data.choices[0].message.content;
+      const cleanText = cleanMarkdown(responseText);
+      const parsed = JSON.parse(cleanText);
+      return parsed;
+    } catch (parseErr) {
+      console.error(`Validation Groq error (attempt ${attempt}):`, parseErr.message);
+      if (attempt === 1) {
+        attempt++;
+        currentPrompt = `${question}\n\nYour previous response failed to parse as JSON. Error: ${parseErr.message}. Output ONLY strict valid JSON matching the schema without markdown or explanations.`;
+      } else {
+        throw parseErr;
+      }
+    }
+  }
+}
+
+async function translateErrorForUser(rawError, attemptedQuery) {
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: 'openai/gpt-oss-20b',
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a helpful assistant. Translate this technical Elasticsearch error into one plain, simple sentence that a non-technical user can understand. Do not use technical jargon or stack traces. Return ONLY the plain text sentence.'
+          },
+          {
+            role: 'user',
+            content: `Attempted Query: ${typeof attemptedQuery === 'object' ? JSON.stringify(attemptedQuery) : attemptedQuery}\n\nRaw Error: ${typeof rawError === 'object' ? JSON.stringify(rawError) : rawError}`
+          }
+        ]
+      })
+    });
+
+    if (!response.ok) {
+      return 'The search query encountered an issue while retrieving correlated log data.';
+    }
+
+    const data = await response.json();
+    return data.choices[0].message.content.trim();
+  } catch (err) {
+    console.error('Error translating ES error:', err.message);
+    return 'The search query could not be executed due to a database error.';
+  }
 }
 
 async function summarizeResults(userQuestion, esResponse) {
@@ -158,14 +347,14 @@ async function summarizeResults(userQuestion, esResponse) {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model: "openai/gpt-oss-20b",
+        model: 'openai/gpt-oss-20b',
         messages: [
           {
-            role: "system",
-            content: "You are a helpful assistant. Given a user's question and the raw Elasticsearch JSON results, answer the question in one or two plain, direct sentences. No JSON, no markdown, no field names, just a natural language answer a non-technical person would understand. If results are empty, say no matching data was found."
+            role: 'system',
+            content: 'You are a helpful assistant. Given a user\'s question and the raw Elasticsearch JSON results, answer the question in one or two plain, direct sentences. No JSON, no markdown, no field names, just a natural language answer a non-technical person would understand. If results are empty, say no matching data was found.'
           },
           {
-            role: "user",
+            role: 'user',
             content: `Question: ${userQuestion}\n\nElasticsearch results: ${JSON.stringify(esResponse)}`
           }
         ]
@@ -185,17 +374,14 @@ async function summarizeResults(userQuestion, esResponse) {
   }
 }
 
-
 function hasLogStartRelativeRange(obj) {
   if (!obj || typeof obj !== 'object') return false;
-  
   if (obj.LogStart && typeof obj.LogStart === 'object') {
     const gteVal = obj.LogStart.gte;
     if (typeof gteVal === 'string' && gteVal.startsWith('now-')) {
       return true;
     }
   }
-  
   for (const key of Object.keys(obj)) {
     if (typeof obj[key] === 'object') {
       if (hasLogStartRelativeRange(obj[key])) {
@@ -208,7 +394,6 @@ function hasLogStartRelativeRange(obj) {
 
 function widenLogStartRange(obj) {
   if (!obj || typeof obj !== 'object') return;
-  
   if (obj.LogStart && typeof obj.LogStart === 'object') {
     const gteVal = obj.LogStart.gte;
     if (typeof gteVal === 'string' && gteVal.startsWith('now-')) {
@@ -217,7 +402,6 @@ function widenLogStartRange(obj) {
       return;
     }
   }
-  
   for (const key of Object.keys(obj)) {
     if (typeof obj[key] === 'object') {
       widenLogStartRange(obj[key]);
@@ -225,48 +409,28 @@ function widenLogStartRange(obj) {
   }
 }
 
-const STEP1_SYSTEM_PROMPT = `You are an Elasticsearch Query DSL generator.
-
-Your task is to identify if the user's question mentions any specific identifying value. This could be:
-- a material code
-- a sales_order number
-- a transaction_id
-- an external_id
-- a msgGUID
-- a production_id
-- or any other specific value (not a fixed field name, you must infer which value from the question looks like an identifier).
-
-If the question does not mention any specific identifying value (e.g. it is a general aggregation question like "how many failed today"), output exactly:
-{ "skip": true }
-
-If you find a specific identifying value, output a simple Elasticsearch query_string or multi_match query to find documents containing that value across all fields. Set size to 1.
-Example:
-{
-  "query": {
-    "query_string": {
-      "query": "\\"VALUE\\""
+async function executeEsSearchWithRetry(searchParams, maxAttempts = 2) {
+  let attempt = 1;
+  let lastErr = null;
+  while (attempt <= maxAttempts) {
+    try {
+      console.log(`Executing ES search (attempt ${attempt}):`, JSON.stringify(searchParams, null, 2));
+      const res = await esClient.search(searchParams);
+      return res;
+    } catch (err) {
+      console.error(`ES search attempt ${attempt} failed:`, err.message);
+      lastErr = err;
+      attempt++;
     }
-  },
-  "size": 1
+  }
+  throw lastErr;
 }
-
-Rules:
-- Output ONLY the JSON query.
-- Do NOT output markdown or backticks.
-- Do NOT output explanations.`;
-
-const STEP2_SYSTEM_PROMPT = SYSTEM_PROMPT + `
-
-Step 2 Specific Instructions:
-- You must build an Elasticsearch query filtering CorrelationId.keyword (or correlationID.keyword) to the resolved Correlation ID.
-- Narrow the query by log_type.keyword and message content based on the question intent if applicable.
-- If the question is about status/lifecycle, sort the results by Timestamp ascending (timestamp.keyword is invalid, sort by Timestamp field directly).`;
 
 async function executeStepWithRetry(userPrompt, systemPrompt, indexName, allowWiden = false) {
   let attempt = 1;
   let currentPrompt = userPrompt;
   let esQuery = null;
-  let responseText = "";
+  let responseText = '';
   let lastError = null;
 
   while (attempt <= 2) {
@@ -281,10 +445,10 @@ async function executeStepWithRetry(userPrompt, systemPrompt, indexName, allowWi
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          model: "openai/gpt-oss-20b",
+          model: 'openai/gpt-oss-20b',
           messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: currentPrompt }
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: currentPrompt }
           ]
         })
       });
@@ -334,9 +498,9 @@ async function executeStepWithRetry(userPrompt, systemPrompt, indexName, allowWi
         : (esResult.hits?.total || 0);
 
       if (allowWiden && totalHits === 0 && hasLogStartRelativeRange(esQuery)) {
-        console.log("No hits found with relative LogStart range. Widening range to last 30 days and retrying once...");
+        console.log('No hits found with relative LogStart range. Widening range to last 30 days and retrying once...');
         widenLogStartRange(esQuery);
-        note = "No results in requested range, showing last 30 days instead";
+        note = 'No results in requested range, showing last 30 days instead';
 
         console.log(`Re-executing query DSL:`, JSON.stringify(esQuery, null, 2));
         esResult = await esClient.search({
@@ -378,101 +542,415 @@ async function executeStepWithRetry(userPrompt, systemPrompt, indexName, allowWi
   throw err;
 }
 
+function getNestedField(obj, path) {
+  if (!obj || !path) return undefined;
+  if (obj[path] !== undefined) return obj[path];
+  const parts = path.split('.');
+  let current = obj;
+  for (const part of parts) {
+    if (current === undefined || current === null) return undefined;
+    current = current[part];
+  }
+  return current;
+}
+
+function summarizeHit(hit, matchedField, matchedValue) {
+  const src = hit._source || {};
+  const corrId = src.CorrelationId || src.correlationId || src.CorrelationID || src.correlationID || hit._id;
+  const logType = src.log_type || src.IntegrationFlowName || src.LogLevel || src.level || src['transaction.type'] || 'Log';
+  const timestamp = src.timestamp || src.LogStart || src.LogEnd || (src.CustomHeaderProperties && src.CustomHeaderProperties.TimeStamp) || 'N/A';
+  let val = matchedValue;
+  if (!val && matchedField) {
+    val = getNestedField(src, matchedField);
+  }
+  if (!val) {
+    val = src.order?.sales_order || src.order?.material || src.transaction?.transaction_id || src.TransactionId || corrId;
+  }
+  return {
+    field: matchedField || 'identifier',
+    value: val || 'N/A',
+    log_type: logType,
+    timestamp: timestamp,
+    correlationId: corrId
+  };
+}
+
 app.post('/query', async (req, res) => {
-  const { question } = req.body;
+  const { question, correlationId: explicitCorrelationId, resolvedCorrelationId } = req.body;
   if (!question || typeof question !== 'string') {
-    return res.status(400).json({ success: false, error: 'Question is required' });
+    return res.status(400).json({
+      success: false,
+      error: 'Question is required',
+      pipelineTrace: [
+        {
+          stage: 'validation',
+          status: 'failed',
+          message: 'Question is required',
+          detail: {}
+        }
+      ]
+    });
   }
 
   const ES_INDEX = process.env.ES_INDEX || 'syngenta-message-logs';
+  const pipelineTrace = [];
+  let resolvedCorrId = explicitCorrelationId || resolvedCorrelationId;
 
   try {
-    // Step 1: resolve correlationID
-    console.log("--- Executing Step 1 (Resolve correlationID) ---");
-    const step1Result = await executeStepWithRetry(
-      question,
-      STEP1_SYSTEM_PROMPT,
-      ES_INDEX,
-      false
-    );
+    // -------------------------------------------------------------
+    // If Correlation ID was already resolved (e.g. from user disambiguation)
+    // -------------------------------------------------------------
+    if (resolvedCorrId) {
+      pipelineTrace.push({
+        stage: 'validation',
+        status: 'ok',
+        message: 'Resolved Correlation ID provided directly',
+        detail: { correlationId: resolvedCorrId }
+      });
+      pipelineTrace.push({
+        stage: 'grounding',
+        status: 'ok',
+        message: `Correlation ID ${resolvedCorrId} selected`,
+        detail: { correlationId: resolvedCorrId }
+      });
+    } else {
+      // -------------------------------------------------------------
+      // STAGE A — Structural Validation (no DB call)
+      // -------------------------------------------------------------
+      console.log('--- Executing Stage A (Structural Validation) ---');
+      let validationResult;
+      try {
+        validationResult = await validateIdentifierWithGroq(question);
+      } catch (valErr) {
+        pipelineTrace.push({
+          stage: 'validation',
+          status: 'failed',
+          message: `Failed to validate question structure: ${valErr.message}`,
+          detail: { error: valErr.message }
+        });
+        return res.status(400).json({
+          success: false,
+          error: `Structural validation failed: ${valErr.message}`,
+          pipelineTrace
+        });
+      }
 
-    if (step1Result.skipped) {
-      console.log("Step 1 skipped. Executing single-step logic directly...");
-      const directResult = await executeStepWithRetry(
-        question,
-        SYSTEM_PROMPT,
+      const issue = validationResult.issue || 'none';
+      const candidates = validationResult.candidates || [];
+      const primaryCandidate = candidates.find(c => c.classification === 'valid_match' || c.classification === 'partial') || candidates[0];
+
+      // If structural issue found that requires clarification without DB call
+      if (issue !== 'none' && (!primaryCandidate || (primaryCandidate.classification !== 'valid_match' && primaryCandidate.classification !== 'partial'))) {
+        const clarificationMsg = validationResult.clarificationMessage || `Clarification needed regarding the identifier in your question. (Issue: ${issue})`;
+        pipelineTrace.push({
+          stage: 'validation',
+          status: 'needs_clarification',
+          message: clarificationMsg,
+          detail: validationResult
+        });
+        return res.json({
+          success: false,
+          needsClarification: true,
+          stage: 'validation',
+          message: clarificationMsg,
+          error: clarificationMsg,
+          pipelineTrace
+        });
+      }
+
+      // Stage A validated successfully
+      pipelineTrace.push({
+        stage: 'validation',
+        status: 'ok',
+        message: 'Identifier validated successfully',
+        detail: {
+          candidate: primaryCandidate,
+          allCandidates: candidates
+        }
+      });
+
+      // -------------------------------------------------------------
+      // STAGE B — Grounding Search (DB)
+      // -------------------------------------------------------------
+      console.log('--- Executing Stage B (Grounding Search) ---');
+      const candidateValue = primaryCandidate?.token || question;
+      const isPartial = primaryCandidate?.classification === 'partial' || issue === 'partial';
+
+      if (isPartial) {
+        // Run prefix/wildcard query_string search on guessed field, size 10
+        const guessedField = primaryCandidate?.field || primaryCandidate?.closestField;
+        const partialQuery = {
+          query: {
+            query_string: {
+              query: guessedField ? `${guessedField}:*${candidateValue}*` : `*${candidateValue}*`,
+              analyze_wildcard: true
+            }
+          },
+          size: 10
+        };
+
+        let esResult;
+        try {
+          esResult = await executeEsSearchWithRetry({
+            index: ES_INDEX,
+            ...partialQuery
+          });
+        } catch (dbErr) {
+          pipelineTrace.push({
+            stage: 'grounding',
+            status: 'failed',
+            message: `Grounding search error: ${dbErr.message}`,
+            detail: { error: dbErr.message }
+          });
+          return res.status(400).json({
+            success: false,
+            error: `Database search failed: ${dbErr.message}`,
+            pipelineTrace
+          });
+        }
+
+        const hits = esResult.hits?.hits || [];
+        if (hits.length === 0) {
+          pipelineTrace.push({
+            stage: 'grounding',
+            status: 'failed',
+            message: `No records match that partial value "${candidateValue}"`,
+            detail: { candidate: candidateValue, field: guessedField }
+          });
+          return res.status(400).json({
+            success: false,
+            error: `No records match that partial value "${candidateValue}"`,
+            pipelineTrace
+          });
+        }
+
+        // Return matching rows as needs_clarification
+        const summarizedHits = hits.map(h => summarizeHit(h, guessedField, candidateValue));
+        pipelineTrace.push({
+          stage: 'grounding',
+          status: 'needs_clarification',
+          message: `Found ${hits.length} matching records for partial value "${candidateValue}". Please select one.`,
+          detail: { options: summarizedHits }
+        });
+        return res.json({
+          success: false,
+          needsClarification: true,
+          stage: 'grounding',
+          message: `Found ${hits.length} matching records for partial value "${candidateValue}". Please select one:`,
+          options: summarizedHits,
+          pipelineTrace
+        });
+
+      } else {
+        // Run query_string / multi_match search, size 5 against index
+        const validMatchQuery = {
+          query: {
+            query_string: {
+              query: `"${candidateValue}"`
+            }
+          },
+          size: 5
+        };
+
+        let esResult;
+        try {
+          esResult = await executeEsSearchWithRetry({
+            index: ES_INDEX,
+            ...validMatchQuery
+          });
+        } catch (dbErr) {
+          pipelineTrace.push({
+            stage: 'grounding',
+            status: 'failed',
+            message: `Grounding search error: ${dbErr.message}`,
+            detail: { error: dbErr.message }
+          });
+          return res.status(400).json({
+            success: false,
+            error: `Database search failed: ${dbErr.message}`,
+            pipelineTrace
+          });
+        }
+
+        const hits = esResult.hits?.hits || [];
+        if (hits.length === 0) {
+          pipelineTrace.push({
+            stage: 'grounding',
+            status: 'failed',
+            message: `No record found for ${candidateValue}`,
+            detail: { candidate: candidateValue }
+          });
+          return res.status(400).json({
+            success: false,
+            error: `No record found for ${candidateValue}`,
+            pipelineTrace
+          });
+        }
+
+        // Check distinct correlation IDs across hits
+        const correlationIdMap = new Map();
+        for (const hit of hits) {
+          const src = hit._source || {};
+          const cId = src.CorrelationId || src.correlationId || src.CorrelationID || src.correlationID;
+          if (cId) {
+            if (!correlationIdMap.has(cId)) correlationIdMap.set(cId, []);
+            correlationIdMap.get(cId).push(hit);
+          }
+        }
+
+        if (correlationIdMap.size > 1) {
+          const summarizedHits = hits.slice(0, 5).map(h => summarizeHit(h, primaryCandidate?.field, candidateValue));
+          pipelineTrace.push({
+            stage: 'grounding',
+            status: 'needs_clarification',
+            message: `Multiple records found for "${candidateValue}" with different correlation IDs.`,
+            detail: { options: summarizedHits }
+          });
+          return res.json({
+            success: false,
+            needsClarification: true,
+            stage: 'grounding',
+            message: `Multiple records found for "${candidateValue}" with different correlation IDs. Please select one:`,
+            options: summarizedHits,
+            pipelineTrace
+          });
+        }
+
+        resolvedCorrId = Array.from(correlationIdMap.keys())[0] || hits[0]._source?.CorrelationId || hits[0]._source?.correlationID;
+        if (!resolvedCorrId) {
+          pipelineTrace.push({
+            stage: 'grounding',
+            status: 'failed',
+            message: `No correlation ID found in the matched record for ${candidateValue}`,
+            detail: { candidate: candidateValue }
+          });
+          return res.status(400).json({
+            success: false,
+            error: `No correlation ID found in the matched record for ${candidateValue}`,
+            pipelineTrace
+          });
+        }
+
+        pipelineTrace.push({
+          stage: 'grounding',
+          status: 'ok',
+          message: `Resolved Correlation ID: ${resolvedCorrId}`,
+          detail: { correlationId: resolvedCorrId, candidate: candidateValue }
+        });
+      }
+    }
+
+    // -------------------------------------------------------------
+    // STAGE C — Correlation-scoped Query (Step 2 logic)
+    // -------------------------------------------------------------
+    console.log('--- Executing Stage C (Correlation-scoped Query) ---');
+    const step2UserPrompt = `Original Question: ${question}\nResolved CorrelationID: ${resolvedCorrId}`;
+    let step2Result;
+
+    try {
+      step2Result = await executeStepWithRetry(
+        step2UserPrompt,
+        STEP2_SYSTEM_PROMPT,
         ES_INDEX,
         true
       );
 
-      const esResponse = (directResult.esResult.aggregations && Object.keys(directResult.esResult.aggregations).length > 0)
-        ? directResult.esResult.aggregations
-        : directResult.esResult.hits;
+      const totalHits = step2Result.esResult?.hits?.total?.value !== undefined 
+        ? step2Result.esResult.hits.total.value 
+        : (step2Result.esResult?.hits?.total || 0);
 
-      const summary = await summarizeResults(question, esResponse) || undefined;
-
-      return res.json({
-        success: true,
-        query: directResult.esQuery,
-        results: directResult.esResult,
-        ...(summary && { summary }),
-        ...(directResult.note && { note: directResult.note })
+      pipelineTrace.push({
+        stage: 'correlation_query',
+        status: 'ok',
+        message: 'Correlation-scoped query executed successfully',
+        detail: {
+          query: step2Result.esQuery,
+          totalHits,
+          took: step2Result.esResult?.took
+        }
       });
-    }
+    } catch (corrErr) {
+      console.error('Stage C correlation query error:', corrErr);
+      const translatedMsg = await translateErrorForUser(
+        corrErr.message || corrErr,
+        corrErr.failedQuery || step2UserPrompt
+      );
 
-    // Process Step 1 Hit
-    const hit = step1Result.esResult.hits?.hits?.[0];
-    if (!hit) {
-      return res.status(400).json({
+      pipelineTrace.push({
+        stage: 'correlation_query',
+        status: 'failed',
+        message: translatedMsg,
+        detail: {
+          rawError: corrErr.message,
+          failedQuery: corrErr.failedQuery
+        }
+      });
+
+      const status = corrErr.statusCode || 400;
+      return res.status(status).json({
         success: false,
-        error: "No matching record found for the value mentioned in your question"
+        error: translatedMsg,
+        rawError: corrErr.message,
+        ...(corrErr.rawResponse && { rawResponse: corrErr.rawResponse }),
+        ...(corrErr.failedQuery && { failedQuery: corrErr.failedQuery }),
+        pipelineTrace
       });
     }
 
-    const source = hit._source || {};
-    const correlationId = source.CorrelationId || source.correlationId || source.CorrelationID || source.correlationID;
-    if (!correlationId) {
-      return res.status(400).json({
-        success: false,
-        error: "No matching record found for the value mentioned in your question"
-      });
-    }
-
-    console.log(`Resolved correlationId: ${correlationId}`);
-
-    // Step 2: fetch full context using correlationID
-    console.log("--- Executing Step 2 (Fetch full context using correlationID) ---");
-    const step2UserPrompt = `Original Question: ${question}\nResolved CorrelationID: ${correlationId}`;
-    
-    const step2Result = await executeStepWithRetry(
-      step2UserPrompt,
-      STEP2_SYSTEM_PROMPT,
-      ES_INDEX,
-      true
-    );
-
+    // -------------------------------------------------------------
+    // STAGE D — Summarization
+    // -------------------------------------------------------------
+    console.log('--- Executing Stage D (Summarization) ---');
     const esResponse = (step2Result.esResult.aggregations && Object.keys(step2Result.esResult.aggregations).length > 0)
       ? step2Result.esResult.aggregations
       : step2Result.esResult.hits;
 
-    const summary = await summarizeResults(question, esResponse) || undefined;
+    let summary = null;
+    try {
+      summary = await summarizeResults(question, esResponse);
+      if (summary) {
+        pipelineTrace.push({
+          stage: 'summarization',
+          status: 'ok',
+          message: 'Results summarized successfully',
+          detail: { summary }
+        });
+      } else {
+        pipelineTrace.push({
+          stage: 'summarization',
+          status: 'failed',
+          message: 'Summarization returned empty response',
+          detail: {}
+        });
+      }
+    } catch (sumErr) {
+      console.error('Stage D summarization error:', sumErr);
+      pipelineTrace.push({
+        stage: 'summarization',
+        status: 'failed',
+        message: `Summarization failed: ${sumErr.message}`,
+        detail: { error: sumErr.message }
+      });
+    }
 
     return res.json({
       success: true,
       query: step2Result.esQuery,
       results: step2Result.esResult,
       ...(summary && { summary }),
-      ...(step2Result.note && { note: step2Result.note })
+      ...(step2Result.note && { note: step2Result.note }),
+      pipelineTrace
     });
 
   } catch (error) {
-    console.error("Query flow error:", error);
+    console.error('Query flow unhandled error:', error);
     const status = error.statusCode || 500;
     return res.status(status).json({
       success: false,
       error: error.message,
       ...(error.rawResponse && { rawResponse: error.rawResponse }),
-      ...(error.failedQuery && { failedQuery: error.failedQuery })
+      ...(error.failedQuery && { failedQuery: error.failedQuery }),
+      pipelineTrace
     });
   }
 });
