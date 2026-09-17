@@ -23,44 +23,44 @@ const esClient = new Client({
 
 const ID_PATTERN_REGISTRY = [
   {
-    field: 'transaction.transaction_id',
+    field: 'TransactionId',
     name: 'Transaction ID',
     regex: '^TXN[-_]?[A-Za-z0-9]{4,}$|^[0-9a-fA-F]{32,36}$',
     minLength: 32,
     exampleLength: 32,
     prefix: 'TXN-',
     formatDescription: '32-character hexadecimal string (e.g. c3066318aa6a4f5b9f6dfa300e55e76c) or TXN-prefixed ID',
-    description: 'Transaction identifier (Family 1 transaction.transaction_id or Family 2 TransactionId)'
+    description: 'CPI transaction identifier stored in TransactionId'
   },
   {
-    field: 'correlationID',
+    field: 'CorrelationId',
     name: 'Correlation ID',
-    regex: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$|^[0-9a-fA-F]{32}$',
-    minLength: 32,
-    exampleLength: 36,
+    regex: '^AGq[A-Za-z0-9_-]{20,64}$',
+    minLength: 20,
+    exampleLength: 28,
     prefix: 'CORR-',
     formatDescription: '32 or 36-character UUID/hexadecimal identifier (e.g. AGqPHFBxJ4ozUYvWZPPJiFrdR399)',
-    description: 'Correlation identifier (Family 1 correlationID or Family 2 CorrelationId)'
+    description: 'CPI correlation identifier stored in CorrelationId'
   },
   {
-    field: 'msgGUID',
+    field: 'MessageGuid',
     name: 'Message GUID',
-    regex: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$|^[0-9a-fA-F]{32}$',
-    minLength: 32,
-    exampleLength: 36,
+    regex: '^AGq[A-Za-z0-9_-]{20,64}$',
+    minLength: 20,
+    exampleLength: 28,
     prefix: 'MSG-',
     formatDescription: '32 or 36-character Message GUID',
-    description: 'Message GUID (Family 1 msgGUID or Family 2 MessageGuid)'
+    description: 'CPI message identifier stored in MessageGuid'
   },
   {
-    field: 'order.sales_order',
-    name: 'Sales Order Number',
-    regex: '^\\d{10}$|^SO[-_]?\\d{4,}$',
-    minLength: 6,
+    field: 'CustomHeaderProperties.Order_ID',
+    name: 'Order Reference',
+    regex: '^\\d{10}$',
+    minLength: 10,
     exampleLength: 10,
-    prefix: 'SO-',
-    formatDescription: '10-digit numeric number (e.g. 1000000001) or SO-prefixed ID',
-    description: 'Sales order number'
+    prefix: '',
+    formatDescription: '10-digit CPI custom-header order reference',
+    description: 'CPI CustomHeaderProperties.Order_ID'
   },
   {
     field: 'order.material',
@@ -76,11 +76,12 @@ const ID_PATTERN_REGISTRY = [
     field: 'IntegrationFlowName',
     name: 'Integration Flow Name',
     regex: '^[A-Za-z0-9]{3,10}_[A-Za-z0-9_]+$',
-    minLength: 4,
+    minLength: 5,
     exampleLength: 20,
     prefix: '',
     formatDescription: 'Process flow name with underscore (e.g. TACC_TokenGeneration or Foundation_PaymentResponse_Multisoftware)',
-    description: 'Integration flow name'
+    description: 'Integration flow name',
+    groundByCorrelation: false
   },
   {
     field: 'external_id',
@@ -115,12 +116,13 @@ const ID_PATTERN_REGISTRY = [
   {
     field: 'CustomHeaderProperties.ClientId',
     name: 'Client ID',
-    regex: '^CL[-_]?[A-Za-z0-9]+$|^\\d{3}$',
+    regex: '^(?=.*-)[A-Za-z0-9][A-Za-z0-9_-]{2,255}$|^\\d{3}$',
     minLength: 3,
     exampleLength: 3,
     prefix: 'CL-',
-    formatDescription: '3-digit SAP client (e.g. 100 or 800) or CL-prefixed ID',
-    description: 'SAP Client ID'
+    formatDescription: 'CPI custom-header client value (e.g. Omaha-MES-BA)',
+    description: 'CPI CustomHeaderProperties.ClientId',
+    groundByCorrelation: false
   }
 ];
 
@@ -157,9 +159,9 @@ RULES:
 
 ACTUAL INDEX SCHEMA:
 
-This index contains TWO different log families, distinguished by which field set is present on a given document. Both are valid, use whichever matches the document type relevant to the question.
+This current index contains SAP CPI message-monitoring documents. Field names are case-sensitive: never invent fields or substitute similarly named fields.
 
-FAMILY 1 (pipeline/production logs):
+LEGACY FAMILY 1 (retain only when documents actually contain its fields; do not mix it with CPI fields):
 - timestamp (date)
 - level
 - log_type
@@ -185,7 +187,7 @@ FAMILY 1 (pipeline/production logs):
 - sap_context.user (text with keyword subfield)
 - sap_context.transaction_code (text with keyword subfield)
 
-FAMILY 2 (SAP CPI integration logs, e.g. Logswithcustomheaders.jsonl):
+CURRENT CPI FAMILY (Logswithcustomheaders.jsonl and the live syngenta-message-logs mapping):
 - MessageGuid (text with keyword subfield)
 - CorrelationId (text with keyword subfield)
 - LogStart (date)
@@ -205,6 +207,7 @@ FAMILY 2 (SAP CPI integration logs, e.g. Logswithcustomheaders.jsonl):
   - CustomHeaderProperties.BusinessObject
   - CustomHeaderProperties.Queue
   - CustomHeaderProperties.ClientId
+  - CustomHeaderProperties.Order_ID
 
 IMPORTANT FIELD-NAME RULES:
 
@@ -212,19 +215,20 @@ Field names are case-sensitive and family-specific. Do NOT mix families in the s
 Family 1 correct names: correlationID, timestamp, msgGUID, order.material, order.sales_order, transaction.transaction_id, transaction.external_id, transaction.sales_order, transaction.status, interface.name, interface.source, interface.target, sap_context.user, sap_context.transaction_code, customHeader.id, log_type.
 Family 2 correct names: CorrelationId, MessageGuid, LogStart, LogEnd, Status, LogLevel, IntegrationFlowName, TransactionId, IntegrationArtifact.Id, IntegrationArtifact.Name, IntegrationArtifact.PackageName, CustomHeaderProperties.*.
 
-For exact text matching, use term queries on .keyword fields with case_insensitive: true.
+For concrete identifiers, use term queries on the exact field only: TransactionId.keyword, CorrelationId.keyword, MessageGuid.keyword, CustomHeaderProperties.ClientId.keyword, or CustomHeaderProperties.Order_ID.keyword as appropriate. Do not search unrelated identifier fields or use query_string fallback. If a user explicitly supplies a ClientId fragment such as Omaha-MES-BA, a wildcard is allowed only on CustomHeaderProperties.ClientId.keyword.
+For exact text matching, use term queries on .keyword fields with case_insensitive: true. All listed CPI text fields have .keyword in the current mapping; LogStart and LogEnd are dates and must not use .keyword.
 For free-text searches, use match or query_string.
 For numeric fields, do not use .keyword.
-For date sorting, sort by "timestamp" or "LogStart" ascending.
+For date sorting, sort by "LogStart" or "LogEnd" ascending for CPI documents.
 
 Return ONLY valid Elasticsearch Query DSL JSON.`;
 
 const STEP2_SYSTEM_PROMPT = SYSTEM_PROMPT + `
 
 Step 2 Specific Instructions:
-- You must build an Elasticsearch query filtering CorrelationId.keyword (or correlationID.keyword) to the resolved Correlation ID.
-- Match either correlationID.keyword or CorrelationId.keyword using a bool should or term filter.
-- If the question is about status/lifecycle, sort the results by timestamp or LogStart ascending.`;
+  - You must build an Elasticsearch query filtering CorrelationId.keyword to the resolved Correlation ID.
+  - Do not query correlationID or any lower-case alternative for CPI documents.
+  - If the question is about status/lifecycle, sort the results by LogStart ascending.`;
 
 function cleanMarkdown(text) {
   let cleanText = text.trim();
@@ -245,6 +249,21 @@ function cleanToken(token) {
     .trim()
     .replace(/^[\s'"“”‘’`\[\](){}<>.,;:?!*#]+|[\s'"“”‘’`\[\](){}<>.,;:?!*#]+$/g, '')
     .trim();
+}
+
+function stripMarkdown(text) {
+  if (!text || typeof text !== 'string') return text;
+  let clean = text
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/\*([^\*\n]+)\*/g, '$1')
+    .replace(/_([^_\n]+)_/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#+\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/[*#_`]/g, '')
+    .trim();
+  return clean;
 }
 
 function createDiagnostic({ value, field, stage, reason, nextAction, rawError }) {
@@ -356,15 +375,16 @@ function findExhaustiveSplits(token) {
 
 function detectImpliedFieldFromPhrasing(question) {
   const q = question.toLowerCase();
-  if (/\b(transaction|transactionid|txn|trx)\b/i.test(q)) return 'transaction.transaction_id';
-  if (/\b(sales\s*order|order|so)\b/i.test(q)) return 'order.sales_order';
+  if (/\b(client|clientid)\b/i.test(q)) return 'CustomHeaderProperties.ClientId';
+  if (/\btoken\s+generation\b/i.test(q)) return 'IntegrationFlowName';
+  if (/\b(transaction|transactionid|txn|trx)\b/i.test(q)) return 'TransactionId';
+  if (/\b(sales\s*order|order|so)\b/i.test(q)) return 'CustomHeaderProperties.Order_ID';
   if (/\b(material|mat)\b/i.test(q)) return 'order.material';
   if (/\b(integration\s*flow|flowname|flow)\b/i.test(q)) return 'IntegrationFlowName';
   if (/\b(external|ext)\b/i.test(q)) return 'external_id';
   if (/\b(production|prd)\b/i.test(q)) return 'production_id';
-  if (/\b(correlation|corr|correlationid)\b/i.test(q)) return 'correlationID';
-  if (/\b(message\s*guid|guid|msgguid)\b/i.test(q)) return 'msgGUID';
-  if (/\b(client|clientid)\b/i.test(q)) return 'CustomHeaderProperties.ClientId';
+  if (/\b(correlation|corr|correlationid)\b/i.test(q)) return 'CorrelationId';
+  if (/\b(message\s*guid|guid|msgguid)\b/i.test(q)) return 'MessageGuid';
   if (/\b(header|customheader)\b/i.test(q)) return 'customHeader.id';
   return null;
 }
@@ -415,7 +435,7 @@ async function validateQuestionStageA(question) {
     });
   } else {
     const words = question.match(/[A-Za-z0-9_.-]{3,}/g) || [];
-    const stopWords = new Set(['what', 'whats', 'when', 'where', 'which', 'status', 'happened', 'show', 'find', 'logs', 'with', 'from', 'today', 'failed', 'yesterday', 'completed', 'error', 'did', 'the', 'of', 'for', 'transaction', 'transactionid']);
+    const stopWords = new Set(['what', 'whats', 'when', 'where', 'which', 'status', 'happened', 'show', 'find', 'logs', 'with', 'from', 'today', 'failed', 'yesterday', 'completed', 'error', 'did', 'the', 'of', 'for', 'transaction', 'transactionid', 'integration', 'flow', 'token', 'generation', 'client', 'clientid', 'package', 'invoice', 'sap', 'reached', 'successfully', 'was', 'all', 'me', 'used', 'has', 'its', 'time', 'which']);
     rawTokens = words
       .map(w => cleanToken(w))
       .filter(w => w && !stopWords.has(w.toLowerCase()))
@@ -457,7 +477,33 @@ async function validateQuestionStageA(question) {
         continue;
       }
 
-      if (val.length < (impliedReg.minLength || impliedReg.exampleLength) && /^[0-9a-fA-F]+$/.test(val)) {
+      // A complete match for another registered identifier type takes priority
+      // over a length-based partial classification. This prevents values such
+      // as a complete Order_ID from being called a partial TransactionId.
+      const completeOtherMatch = findRegistryMatch(val);
+      if (completeOtherMatch && completeOtherMatch.field !== impliedReg.field) {
+        if (!/^\d+$/.test(val)) {
+          crossFieldMismatch = {
+            token: val,
+            matchedField: completeOtherMatch.field,
+            matchedFieldName: completeOtherMatch.entry.name || completeOtherMatch.field,
+            impliedField: impliedReg.field,
+            impliedFieldName: impliedReg.name || impliedReg.field,
+            expectedFormat: impliedReg.formatDescription,
+            message: `The value '${val}' looks like a ${completeOtherMatch.entry.name || completeOtherMatch.field}, not a ${impliedReg.name || impliedReg.field} (which expects ${impliedReg.formatDescription}). Did you mean to search by ${completeOtherMatch.entry.name || completeOtherMatch.field} instead?`
+          };
+        }
+        processedCandidates.push({
+          token: val,
+          field: completeOtherMatch.field,
+          name: completeOtherMatch.entry.name,
+          classification: 'valid_match',
+          confidence: 0.95
+        });
+        continue;
+      }
+
+      if (val.length < (impliedReg.minLength || impliedReg.exampleLength) && /^[A-Za-z0-9_-]+$/.test(val)) {
         processedCandidates.push({
           token: val,
           field: impliedReg.field,
@@ -563,107 +609,31 @@ async function validateQuestionStageA(question) {
   };
 }
 
-async function searchIdentifierInEs(token, field, isPartial = false, esIndex = 'syngenta-message-logs') {
+function buildIdentifierGroundingQuery(token, field, isPartial = false) {
   const cleanVal = cleanToken(token);
-  const lowerVal = cleanVal.toLowerCase();
-  const upperVal = cleanVal.toUpperCase();
-
-  if (isPartial) {
-    const wildcardQueries = [
-      { wildcard: { "transaction.transaction_id.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "TransactionId.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "correlationID.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "CorrelationId.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "MessageGuid.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "msgGUID.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "order.sales_order.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "order.material.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { wildcard: { "external_id.keyword": { value: `${cleanVal}*`, case_insensitive: true } } },
-      { query_string: { query: `${cleanVal}* OR ${lowerVal}* OR ${upperVal}*`, analyze_wildcard: true } }
-    ];
-
-    if (field && field !== 'unknown' && field !== 'query_string') {
-      wildcardQueries.unshift(
-        { wildcard: { [`${field}.keyword`]: { value: `${cleanVal}*`, case_insensitive: true } } },
-        { wildcard: { [field]: { value: `${cleanVal}*`, case_insensitive: true } } }
-      );
-    }
-
-    const queryDsl = {
-      query: {
-        bool: {
-          should: wildcardQueries,
-          minimum_should_match: 1
-        }
-      },
-      size: 10
-    };
-
-    return await executeEsSearchWithRetry({
-      index: esIndex,
-      ...queryDsl
-    });
-  } else {
-    const exactShould = [
-      { term: { "transaction.transaction_id.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "TransactionId.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "CorrelationId.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "correlationID.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "MessageGuid.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "msgGUID.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "order.sales_order.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "order.material.keyword": { value: cleanVal, case_insensitive: true } } },
-      { term: { "external_id.keyword": { value: cleanVal, case_insensitive: true } } },
-      { query_string: { query: `"${cleanVal}" OR "${lowerVal}" OR "${upperVal}"` } }
-    ];
-
-    if (field && field !== 'unknown' && field !== 'query_string') {
-      exactShould.unshift(
-        { term: { [`${field}.keyword`]: { value: cleanVal, case_insensitive: true } } },
-        { term: { [field]: { value: cleanVal, case_insensitive: true } } }
-      );
-    }
-
-    const queryDsl = {
-      query: {
-        bool: {
-          should: exactShould,
-          minimum_should_match: 1
-        }
-      },
-      size: 10
-    };
-
-    let result = await executeEsSearchWithRetry({
-      index: esIndex,
-      ...queryDsl
-    });
-
-    const hitsCount = result.hits?.total?.value !== undefined ? result.hits.total.value : (result.hits?.hits?.length || 0);
-
-    if (hitsCount === 0) {
-      console.log(`0 exact hits for "${cleanVal}". Executing prefix/wildcard fallback search...`);
-      const wildcardFallback = {
-        query: {
-          query_string: {
-            query: `${cleanVal}* OR ${lowerVal}* OR ${upperVal}*`,
-            analyze_wildcard: true
-          }
-        },
-        size: 10
-      };
-      const fallbackResult = await executeEsSearchWithRetry({
-        index: esIndex,
-        ...wildcardFallback
-      });
-      const fallbackHits = fallbackResult.hits?.total?.value !== undefined ? fallbackResult.hits.total.value : (fallbackResult.hits?.hits?.length || 0);
-      if (fallbackHits > 0) {
-        return { ...fallbackResult, wasWildcardFallback: true };
-      }
-    }
-
-    return result;
+  if (!field || field === 'unknown' || field === 'query_string') {
+    throw new Error('Identifier grounding requires a concrete mapped field.');
   }
+
+  // The current CPI mapping exposes .keyword for its concrete identifier
+  // fields. Grounding intentionally stays field-scoped: a value in an order
+  // header must not become a transaction ID merely because it shares digits.
+  const wildcardValue = field === 'CustomHeaderProperties.ClientId' ? `*${cleanVal}*` : `${cleanVal}*`;
+  return isPartial
+    ? { query: { wildcard: { [`${field}.keyword`]: { value: wildcardValue, case_insensitive: true } } }, size: 10 }
+    : { query: { term: { [`${field}.keyword`]: { value: cleanVal, case_insensitive: true } } }, size: 10 };
+}
+
+async function searchIdentifierInEs(token, field, isPartial = false, esIndex = 'syngenta-message-logs') {
+  // Always prefer exact equality. A fallback wildcard stays on the same
+  // classified field and is used only when that exact value has no document.
+  const exactResult = await executeEsSearchWithRetry({ index: esIndex, ...buildIdentifierGroundingQuery(token, field, false) });
+  const exactHits = exactResult.hits?.total?.value ?? exactResult.hits?.hits?.length ?? 0;
+  if (exactHits > 0) return exactResult;
+
+  const fallbackResult = await executeEsSearchWithRetry({ index: esIndex, ...buildIdentifierGroundingQuery(token, field, true) });
+  const fallbackHits = fallbackResult.hits?.total?.value ?? fallbackResult.hits?.hits?.length ?? 0;
+  return fallbackHits > 0 ? { ...fallbackResult, wasWildcardFallback: true } : exactResult;
 }
 
 // -------------------------------------------------------------
@@ -681,19 +651,27 @@ ${previousContext ? `Previous turn context / candidates:\n${JSON.stringify(previ
 
 CRITICAL RULES:
 1. Speak directly to the user in a natural, friendly, non-technical conversational tone (1 to 3 clear sentences).
-2. CONCRETE VALUES REQUIREMENT: Always include the EXACT, complete, copy-pasteable identifier values found in the context (e.g. full 32-character transaction ID, full piece values, or matching flow names). Never output vague phrases like "provide a date or flow name" when specific candidate values or pieces are present in context.
-3. CONCATENATED IDs (Type: concatenated_multi_piece):
-   - You MUST explicitly print BOTH extracted piece values in full! (e.g. "I found two separate identifiers in your question: 'c972f4321692472884d4ba088e1c2923' and 'ee537d7a85704c72aed6043b8bbf03a9'").
+2. FORMATTING: Output plain text only. Never use markdown formatting — no asterisks, no bold, no bullet points, no headers. Write identifiers and values as plain inline text.
+3. CONCRETE VALUES REQUIREMENT: Always include the EXACT, complete, copy-pasteable identifier values found in the context (e.g. full 32-character transaction ID, full piece values, or matching flow names). Never output vague phrases like "provide a date or flow name" when specific candidate values or pieces are present in context.
+4. CONCATENATED IDs (Type: concatenated_multi_piece):
+   - You MUST explicitly print BOTH extracted piece values in full! (e.g. "I found two separate identifiers in your question: c972f4321692472884d4ba088e1c2923 and ee537d7a85704c72aed6043b8bbf03a9").
    - State the status of EACH piece independently based on the context (e.g. which one grounded to a completed record, which one is ambiguous, or which one was not found).
-4. PARTIAL / TRUNCATED IDs (Type: partial_underspecified):
+5. PARTIAL / TRUNCATED IDs (Type: partial_underspecified):
    - State that the partial value matched complete records in the database.
    - Print the FULL, complete matching identifier string(s) from "matchedFullValues" so the user can see and copy it.
-5. CROSS-FIELD MISMATCH (Type: cross_field_mismatch):
+   - You MUST close with an explicit instruction telling the user to re-ask their original question using the full ID (e.g. "If this is the one you meant, please ask your question again using this full ID.").
+6. GENUINELY AMBIGUOUS SHORT / GENERIC VALUES (Type: multi_hit):
+   - When a value matches multiple records across different dates or executions with no unique match, NEVER arbitrarily pick one record or timestamp to describe as the answer.
+   - State how many matching records were found (e.g. "I found 10 matching records for '2624' across different dates.").
+   - Ask an open clarifying counter-question asking what the user wants to know — for example, whether they are looking for a specific date, a specific execution/occurrence, or all occurrences — so they can narrow down the request.
+   - The message MUST contain a question mark ('?') asking for clarification.
+7. CROSS-FIELD MISMATCH (Type: cross_field_mismatch):
    - Name the actual field it matches (e.g. Integration Flow Name).
    - State the expected format for the original field (e.g. 32-character hexadecimal ID).
-6. NEVER mention technical database internals like "regex", "ID_PATTERN_REGISTRY", "Stage A", "Stage B", "Elasticsearch DSL", or raw code field paths like "transaction.transaction_id".
+   - Ask if the user meant to search by that field instead.
+8. NEVER mention technical database internals like "regex", "ID_PATTERN_REGISTRY", "Stage A", "Stage B", "Elasticsearch DSL", or raw code field paths like "transaction.transaction_id".
 
-Output ONLY the plain text response without markdown quotes.`;
+Output plain text only. Never use markdown formatting — no asterisks, no bold, no bullet points, no headers. Write identifiers and values as plain inline text.`;
 
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -704,7 +682,7 @@ Output ONLY the plain text response without markdown quotes.`;
       body: JSON.stringify({
         model: 'openai/gpt-oss-20b',
         messages: [
-          { role: 'system', content: 'You are a helpful enterprise conversational AI assistant. Return ONLY plain text conversational responses with concrete identifier values.' },
+          { role: 'system', content: 'You are a helpful enterprise conversational AI assistant. Output plain text only. Never use markdown formatting — no asterisks, no bold, no bullet points, no headers. Write identifiers and values as plain inline text.' },
           { role: 'user', content: prompt }
         ]
       })
@@ -717,7 +695,7 @@ Output ONLY the plain text response without markdown quotes.`;
       return null;
     }
     const data = await response.json();
-    return cleanMarkdown(data.choices[0].message.content).replace(/^"|"$/g, '').trim();
+    return stripMarkdown(cleanMarkdown(data.choices[0].message.content).replace(/^"|"$/g, '').trim());
   } catch (err) {
     console.error('Error generating user-facing clarification:', err.message);
     return null;
@@ -781,7 +759,7 @@ async function translateErrorForUser(rawError, attemptedQuery) {
         messages: [
           {
             role: 'system',
-            content: 'You are a helpful assistant. Translate this technical Elasticsearch error into one plain, simple sentence that a non-technical user can understand. Do not use technical jargon, backticks, or stack traces. Return ONLY the plain text sentence.'
+            content: 'You are a helpful assistant. Translate this technical Elasticsearch error into one plain, simple sentence that a non-technical user can understand. Output plain text only. Never use markdown formatting — no asterisks, no bold, no bullet points, no headers. Write identifiers and values as plain inline text. Do not use technical jargon, backticks, or stack traces. Return ONLY the plain text sentence.'
           },
           {
             role: 'user',
@@ -793,7 +771,7 @@ async function translateErrorForUser(rawError, attemptedQuery) {
 
     if (!response.ok) return 'The search query encountered an issue while retrieving correlated log data.';
     const data = await response.json();
-    return data.choices[0].message.content.trim();
+    return stripMarkdown(data.choices[0].message.content.trim());
   } catch (err) {
     console.error('Error translating ES error:', err.message);
     return 'The search query could not be executed due to a database error.';
@@ -815,7 +793,7 @@ async function summarizeResults(userQuestion, esResponse) {
           messages: [
             {
               role: 'system',
-              content: 'You are a helpful assistant. Given a user\'s question and the raw Elasticsearch JSON results, answer the question in one or two plain, direct sentences. No JSON, no markdown, no field names, just a natural language answer a non-technical person would understand. If results are empty, say no matching data was found.'
+              content: 'You are a helpful assistant. Given a user\'s question and the raw Elasticsearch JSON results, answer the question in one or two plain, direct sentences. Output plain text only. Never use markdown formatting — no asterisks, no bold, no bullet points, no headers. Write identifiers and values as plain inline text. No JSON, no field names, just a natural language answer a non-technical person would understand. If results are empty, say no matching data was found.'
             },
             {
               role: 'user',
@@ -836,7 +814,7 @@ async function summarizeResults(userQuestion, esResponse) {
       }
 
       const data = await response.json();
-      return data.choices[0].message.content.trim();
+      return stripMarkdown(data.choices[0].message.content.trim());
     } catch (err) {
       console.error('Error during Groq summarization:', err.message);
       return null;
@@ -1055,24 +1033,9 @@ function extractFullMatchingValues(hits, field) {
   const values = new Set();
   for (const hit of hits) {
     const src = hit._source || {};
-    const candidates = [
-      src.transaction?.transaction_id,
-      src.TransactionId,
-      src.correlationID,
-      src.CorrelationId,
-      src.msgGUID,
-      src.MessageGuid,
-      src.order?.sales_order,
-      src.order?.material,
-      src.external_id,
-      src.production_id,
-      src.IntegrationFlowName,
-      field ? getNestedField(src, field) : null
-    ];
-    for (const c of candidates) {
-      if (c && typeof c === 'string' && c.trim()) {
-        values.add(c.trim());
-      }
+    const matchedValue = field ? getNestedField(src, field) : null;
+    if (matchedValue && typeof matchedValue === 'string' && matchedValue.trim()) {
+      values.add(matchedValue.trim());
     }
   }
   return Array.from(values);
@@ -1162,12 +1125,13 @@ async function processPipeline({ question, resolvedCorrelationId, conversationCo
     });
     recordStage('validation', 'needs_clarification', validation.clarificationMessage, validation, diag);
 
-    const chatClarification = await generateUserFacingClarification({
+    let chatClarification = await generateUserFacingClarification({
       question,
       context: { crossFieldMismatch: validation.crossFieldMismatch, candidates: validation.candidates },
       outcomeType: 'cross_field_mismatch',
       previousContext: conversationContext
     }) || validation.clarificationMessage;
+    chatClarification = stripMarkdown(chatClarification);
 
     return {
       success: false,
@@ -1193,12 +1157,13 @@ async function processPipeline({ question, resolvedCorrelationId, conversationCo
     });
     recordStage('validation', 'failed', validation.clarificationMessage, validation, diag);
 
-    const chatExplanation = await generateUserFacingClarification({
+    let chatExplanation = await generateUserFacingClarification({
       question,
       context: { candidates: validation.candidates, failureReason: 'Unmatched format across all known ID formats' },
       outcomeType: 'invalid_format',
       previousContext: conversationContext
     }) || `I could not recognize a valid identifier in your question. Please check the ID format and try again.`;
+    chatExplanation = stripMarkdown(chatExplanation);
 
     return {
       success: false,
@@ -1219,7 +1184,10 @@ async function processPipeline({ question, resolvedCorrelationId, conversationCo
   });
 
   // STAGE B — Grounding Search (DB) per candidate piece
-  const candidatesToGround = validation.candidates.filter(c => c.classification === 'valid_match' || c.classification === 'partial');
+  const candidatesToGround = validation.candidates.filter(c => {
+    if (c.classification !== 'valid_match' && c.classification !== 'partial') return false;
+    return findRegistryEntryByField(c.field)?.groundByCorrelation !== false;
+  });
 
   if (candidatesToGround.length === 0) {
     recordStage('grounding', 'ok', 'General question detected. Executing broad query directly.');
@@ -1282,7 +1250,10 @@ async function processPipeline({ question, resolvedCorrelationId, conversationCo
       continue;
     }
 
-    if (isPartial || dedupedHits.length > 1) {
+    // A partial value is not automatically ambiguous. After a field-scoped
+    // exact-then-wildcard search, a single correlation can be resolved safely;
+    // clarification is required only when more than one correlated record remains.
+    if (dedupedHits.length > 1) {
       recordStage('grounding', 'needs_clarification', `Found ${dedupedHits.length} distinct matching records for "${candidateValue}". Natural language clarification needed.`, { options: dedupedHits, fullMatchingValues });
       pieceOutcomes.push({
         piece: candidateValue,
@@ -1347,8 +1318,9 @@ async function processPipeline({ question, resolvedCorrelationId, conversationCo
       const p2 = pieceOutcomes[1];
       const p1Msg = p1.status === 'resolved' ? `grounded to a record (summary: ${p1.summary})` : (p1.status === 'ambiguous' ? `matches multiple records (matching IDs: ${p1.fullMatchingValues?.join(', ') || 'multiple'})` : `was not found`);
       const p2Msg = p2.status === 'resolved' ? `grounded to a record (summary: ${p2.summary})` : (p2.status === 'ambiguous' ? `matches multiple records (matching IDs: ${p2.fullMatchingValues?.join(', ') || 'multiple'})` : `was not found in known records`);
-      chatClarification = `I found two separate identifiers in your question. The first ('${p1.piece}') ${p1Msg}. The second ('${p2.piece}') ${p2Msg}. Could you clarify or confirm these values?`;
+      chatClarification = `I found two separate identifiers in your question: ${p1.piece} and ${p2.piece}. The first ${p1Msg}, and the second ${p2Msg}. Could you clarify or confirm these values?`;
     }
+    chatClarification = stripMarkdown(chatClarification);
 
     const allDisambiguationCandidates = [];
     pieceOutcomes.forEach(p => {
@@ -1369,25 +1341,36 @@ async function processPipeline({ question, resolvedCorrelationId, conversationCo
     };
   }
 
-  // Handle Single Partial / Ambiguous Piece (Point 2: print full matching values)
+  // Handle Single Partial / Ambiguous Piece (Point 2: print full matching values + re-entry ask; Point 3: counter-question for multi_hit)
   if (ambiguousPieces.length > 0) {
     const ambPiece = ambiguousPieces[0];
     const fullValuesList = ambPiece.fullMatchingValues || ambPiece.candidates?.map(c => c.value) || [];
 
-    const chatClarification = await generateUserFacingClarification({
+    let chatClarification = await generateUserFacingClarification({
       question,
       context: {
         piece: ambPiece.piece,
         field: ambPiece.field,
         isPartial: ambPiece.isPartial,
+        matchedCount: ambPiece.candidates?.length || fullValuesList.length,
         matchedFullValues: fullValuesList,
         candidates: ambPiece.candidates ? ambPiece.candidates.map(c => ({ log_type: c.log_type, timestamp: c.timestamp, value: c.value })) : undefined
       },
       outcomeType: ambPiece.isPartial ? 'partial_underspecified' : 'multi_hit',
       previousContext: conversationContext
-    }) || (fullValuesList.length > 0
-      ? `I found matching records for partial value '${ambPiece.piece}'. Did you mean full identifier '${fullValuesList[0]}'? Reply to confirm or provide more details.`
-      : `I found multiple matching records for '${ambPiece.piece}'. Could you provide a date or flow name to narrow it down?`);
+    });
+
+    if (!chatClarification) {
+      if (ambPiece.isPartial) {
+        chatClarification = fullValuesList.length > 0
+          ? `I found matching records for partial value ${ambPiece.piece} with full identifier ${fullValuesList[0]}. If this is the one you meant, please ask your question again using this full ID.`
+          : `I found multiple matching records for ${ambPiece.piece}. If one of these is what you meant, please ask your question again using the full ID.`;
+      } else {
+        const count = ambPiece.candidates ? ambPiece.candidates.length : 'multiple';
+        chatClarification = `I found ${count} matching records for ${ambPiece.piece} across different dates. Are you looking for a specific date, a specific occurrence, or all occurrences?`;
+      }
+    }
+    chatClarification = stripMarkdown(chatClarification);
 
     return {
       success: false,
@@ -1406,12 +1389,13 @@ async function processPipeline({ question, resolvedCorrelationId, conversationCo
   // If all pieces failed / not found
   if (resolvedPieces.length === 0) {
     const notFoundPiece = notFoundPieces[0];
-    const chatError = await generateUserFacingClarification({
+    let chatError = await generateUserFacingClarification({
       question,
       context: { notFoundPieces: notFoundPieces.map(p => ({ piece: p.piece, field: p.field, reason: p.diagnostic?.reason })) },
       outcomeType: 'not_found',
       previousContext: conversationContext
-    }) || `No matching records were found for '${notFoundPiece?.piece || question}'. Please verify the identifier and try again.`;
+    }) || `No matching records were found for ${notFoundPiece?.piece || question}. Please verify the identifier and try again.`;
+    chatError = stripMarkdown(chatError);
 
     return {
       success: false,
@@ -1427,7 +1411,7 @@ async function processPipeline({ question, resolvedCorrelationId, conversationCo
   }
 
   // Successful resolution
-  const finalSummary = results.map(r => r.summary).filter(Boolean).join('\n\n') || 'Search completed successfully.';
+  const finalSummary = stripMarkdown(results.map(r => r.summary).filter(Boolean).join('\n\n') || 'Search completed successfully.');
   return {
     success: true,
     status: 'ok',
@@ -1686,10 +1670,12 @@ module.exports = {
   app,
   ID_PATTERN_REGISTRY,
   cleanToken,
+  stripMarkdown,
   findRegistryMatch,
   findExhaustiveSplits,
   detectImpliedFieldFromPhrasing,
   validateQuestionStageA,
+  buildIdentifierGroundingQuery,
   searchIdentifierInEs,
   processPipeline
 };

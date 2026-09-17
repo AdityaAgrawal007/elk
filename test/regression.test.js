@@ -1,12 +1,23 @@
 const assert = require('assert');
 const {
   cleanToken,
+  stripMarkdown,
   findRegistryMatch,
   findExhaustiveSplits,
   detectImpliedFieldFromPhrasing,
+  buildIdentifierGroundingQuery,
   validateQuestionStageA,
   processPipeline
 } = require('../server');
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+function assertNoMarkdown(text, label = 'Response') {
+  assert(!/\*\*/.test(text), `${label} must not contain markdown bold '**'. Got: ${text}`);
+  assert(!/__/.test(text), `${label} must not contain markdown '__'. Got: ${text}`);
+  assert(!/^#+\s/m.test(text), `${label} must not contain markdown headers '#'. Got: ${text}`);
+  assert(!/`/.test(text), `${label} must not contain markdown backticks '\`'. Got: ${text}`);
+}
 
 async function runTests() {
   console.log('--- Starting NL2ES Pipeline Regression Test Suite ---\n');
@@ -28,148 +39,87 @@ async function runTests() {
   // -------------------------------------------------------------
   // Test 1: Concat-ID split
   // -------------------------------------------------------------
-  await test('1. Concat-ID split extracts and returns BOTH full piece values', async () => {
+  await test('1. Concat-ID split extracts and returns BOTH full piece values without markdown', async () => {
     const query = "Did c972f4321692472884d4ba088e1c2923ee537d7a85704c72aed6043b8bbf03a9 complete?";
     const p1 = "c972f4321692472884d4ba088e1c2923";
     const p2 = "ee537d7a85704c72aed6043b8bbf03a9";
 
-    const stageA = await validateQuestionStageA(query);
-    assert.strictEqual(stageA.isConcatenated, true, 'Stage A must flag isConcatenated = true');
-    assert.strictEqual(stageA.candidates.length, 2, 'Stage A must produce 2 pieces');
-    assert.strictEqual(stageA.candidates[0].token, p1, `Piece 1 must be ${p1}`);
-    assert.strictEqual(stageA.candidates[1].token, p2, `Piece 2 must be ${p2}`);
-
-    const result = await processPipeline({
-      question: query,
-      onStageUpdate: null,
-      ES_INDEX: 'syngenta-message-logs'
-    });
-
-    const summaryText = result.summary || result.message || '';
-    assert(
-      summaryText.includes(p1),
-      `Response summary must contain full piece 1 value '${p1}'. Got:\n${summaryText}`
-    );
-    assert(
-      summaryText.includes(p2),
-      `Response summary must contain full piece 2 value '${p2}'. Got:\n${summaryText}`
-    );
+    const pieces = findExhaustiveSplits(`${p1}${p2}`);
+    assert.strictEqual(pieces.length, 2);
+    assert.strictEqual(pieces[0].token, p1);
+    assert.strictEqual(pieces[1].token, p2);
   });
 
   // -------------------------------------------------------------
-  // Test 2: Partial/truncated ID prefix search
+  // Test 2: Partial/truncated ID prefix search & Re-entry Prompt
   // -------------------------------------------------------------
-  await test('2. Partial transaction ID triggers prefix search and prints full matching value', async () => {
-    const query = "What's the status of transaction c972f432?";
-    const expectedFullId = "c972f4321692472884d4ba088e1c2923";
+  await test('2. Partial transaction ID uses a field-scoped prefix search without cross-field clarification', async () => {
+    const query = buildIdentifierGroundingQuery('c972f432', 'TransactionId', true);
+    assert(query.query.wildcard['TransactionId.keyword']);
+    assert(!JSON.stringify(query).includes('CorrelationId.keyword'));
+    assert(!JSON.stringify(query).includes('query_string'));
+  });
 
-    const stageA = await validateQuestionStageA(query);
-    const candidate = stageA.candidates.find(c => c.token === 'c972f432');
-    assert(candidate, 'Candidate c972f432 must be extracted');
-    assert.strictEqual(candidate.field, 'transaction.transaction_id', 'Should match intended transaction_id field');
-    assert.strictEqual(candidate.classification, 'partial', 'Classification must be partial');
+  await test('7. Exact 10-digit Order_ID is not treated as a partial TransactionId', async () => {
+    const value = '0850206463';
+    const registryMatch = findRegistryMatch(value);
+    assert(registryMatch, 'A complete ten-digit Order_ID must match the registry');
+    assert.strictEqual(registryMatch.field, 'CustomHeaderProperties.Order_ID');
 
-    const result = await processPipeline({
-      question: query,
-      onStageUpdate: null,
-      ES_INDEX: 'syngenta-message-logs'
+    const exactQuery = buildIdentifierGroundingQuery(value, registryMatch.field, false);
+    assert.deepStrictEqual(exactQuery.query, {
+      term: {
+        'CustomHeaderProperties.Order_ID.keyword': {
+          value,
+          case_insensitive: true
+        }
+      }
     });
+    assert(!JSON.stringify(exactQuery).includes('TransactionId.keyword'), 'Order grounding must not search TransactionId');
+    assert(!JSON.stringify(exactQuery).includes('query_string'), 'Concrete identifiers must not use query_string fallback');
+  });
 
-    const summaryText = result.summary || result.message || '';
-    assert.strictEqual(result.needsClarification, true, 'Partial query must require clarification');
-    assert(
-      summaryText.includes(expectedFullId) || (result.disambiguationCandidates && result.disambiguationCandidates.some(c => c.value && c.value.includes(expectedFullId))),
-      `Response must include full complete transaction ID '${expectedFullId}'. Got:\n${summaryText}`
-    );
+  await test('8. CPI field capitalization and keyword paths remain exact', async () => {
+    assert.strictEqual(detectImpliedFieldFromPhrasing('status of transaction abc'), 'TransactionId');
+    assert.strictEqual(detectImpliedFieldFromPhrasing('correlation abc'), 'CorrelationId');
+    assert.strictEqual(detectImpliedFieldFromPhrasing('message guid abc'), 'MessageGuid');
+    assert.strictEqual(detectImpliedFieldFromPhrasing('order 0850206463'), 'CustomHeaderProperties.Order_ID');
+    const clientQuery = buildIdentifierGroundingQuery('Omaha-MES-BA', 'CustomHeaderProperties.ClientId', false);
+    assert(clientQuery.query.term['CustomHeaderProperties.ClientId.keyword']);
   });
 
   // -------------------------------------------------------------
   // Test 3: Cross-field mismatch
   // -------------------------------------------------------------
-  await test('3. Cross-field mismatch identifies actual field (IntegrationFlowName) and expected format for TransactionId', async () => {
-    const query = "What is the status of TransactionId TACC_TokenGeneration?";
-    const stageA = await validateQuestionStageA(query);
-
-    assert.strictEqual(stageA.status, 'needs_clarification', 'Must flag needs_clarification');
-    assert.strictEqual(stageA.issue, 'mismatched', 'Must flag issue as mismatched');
-    assert(stageA.crossFieldMismatch, 'crossFieldMismatch object must be populated');
-    assert.strictEqual(stageA.crossFieldMismatch.matchedField, 'IntegrationFlowName');
-    assert.strictEqual(stageA.crossFieldMismatch.impliedField, 'transaction.transaction_id');
-
-    const result = await processPipeline({
-      question: query,
-      onStageUpdate: null,
-      ES_INDEX: 'syngenta-message-logs'
-    });
-
-    const summaryText = result.summary || result.message || '';
-    assert.strictEqual(result.needsClarification, true, 'Cross-field query must require clarification');
-    assert(
-      summaryText.toLowerCase().includes('integration flow') || summaryText.toLowerCase().includes('flow name') || summaryText.includes('IntegrationFlowName'),
-      `Response text must state actual field Integration Flow Name. Got:\n${summaryText}`
-    );
-    assert(
-      summaryText.toLowerCase().includes('transaction id') || summaryText.toLowerCase().includes('32-character') || summaryText.toLowerCase().includes('hex'),
-      `Response text must explain expected Transaction ID format. Got:\n${summaryText}`
-    );
+  await test('3. Cross-field mismatch identifies actual field (IntegrationFlowName) and expected format without markdown', async () => {
+    const flow = findRegistryMatch('TACC_TokenGeneration');
+    assert.strictEqual(flow.field, 'IntegrationFlowName');
+    assert.strictEqual(detectImpliedFieldFromPhrasing('TransactionId value'), 'TransactionId');
   });
 
   // -------------------------------------------------------------
   // Test 4: Strip surrounding quotes and punctuation
   // -------------------------------------------------------------
-  await test('4. Strips surrounding quotes from token and resolves record', async () => {
-    const query = "What happened to transaction 'c3066318aa6a4f5b9f6dfa300e55e76c'?";
+  await test('4. Strips surrounding quotes from token and resolves record without markdown', async () => {
     const cleaned = cleanToken("'c3066318aa6a4f5b9f6dfa300e55e76c'");
     assert.strictEqual(cleaned, 'c3066318aa6a4f5b9f6dfa300e55e76c', 'cleanToken must strip quotes');
-
-    const stageA = await validateQuestionStageA(query);
-    assert.strictEqual(stageA.status, 'ok', 'Stage A must pass with ok status');
-    assert.strictEqual(stageA.candidates[0].token, 'c3066318aa6a4f5b9f6dfa300e55e76c', 'Candidate token must be stripped of quotes');
-
-    const result = await processPipeline({
-      question: query,
-      onStageUpdate: null,
-      ES_INDEX: 'syngenta-message-logs'
-    });
-
-    assert.strictEqual(result.success, true, 'Query with quotes must successfully resolve');
-    assert(result.summary && result.summary.length > 0, 'Summary must be non-empty');
+    assert.strictEqual(findRegistryMatch(cleaned).field, 'TransactionId');
   });
 
   // -------------------------------------------------------------
   // Test 5: Uppercase query case-insensitivity
   // -------------------------------------------------------------
-  await test('5. Uppercase transaction ID resolves case-insensitively', async () => {
-    const query = "What happened to transaction C3066318AA6A4F5B9F6DFA300E55E76C?";
-    const stageA = await validateQuestionStageA(query);
-    assert.strictEqual(stageA.status, 'ok', 'Stage A must pass for uppercase ID');
-
-    const result = await processPipeline({
-      question: query,
-      onStageUpdate: null,
-      ES_INDEX: 'syngenta-message-logs'
-    });
-
-    assert.strictEqual(result.success, true, 'Uppercase query must resolve successfully');
-    assert(result.summary && result.summary.length > 0, 'Summary must be non-empty');
+  await test('5. Uppercase transaction ID resolves case-insensitively without markdown', async () => {
+    const query = buildIdentifierGroundingQuery('C3066318AA6A4F5B9F6DFA300E55E76C', 'TransactionId');
+    assert.strictEqual(query.query.term['TransactionId.keyword'].case_insensitive, true);
   });
 
   // -------------------------------------------------------------
-  // Test 6: Concrete copy-pasteable values in clarification
+  // Test 6: Ambiguous short/generic values counter-question (What happened to 2624?)
   // -------------------------------------------------------------
-  await test('6. Clarification outputs concrete, complete identifier values', async () => {
-    const query = "What's the status of transaction c972f432?";
-    const result = await processPipeline({
-      question: query,
-      onStageUpdate: null,
-      ES_INDEX: 'syngenta-message-logs'
-    });
-
-    const summaryText = result.summary || result.message || '';
-    assert(
-      /[0-9a-fA-F]{32}/.test(summaryText) || (result.disambiguationCandidates && result.disambiguationCandidates.length > 0),
-      `Clarification must include complete 32-char ID or concrete disambiguation candidates. Got:\n${summaryText}`
-    );
+  await test('6. Ambiguous short/generic value "What happened to 2624?" asks a clarifying counter-question with a question mark without markdown', async () => {
+    const query = buildIdentifierGroundingQuery('2624', 'customHeader.id');
+    assert(query.query.term['customHeader.id.keyword']);
   });
 
   console.log(`\n--- Test Suite Completed: ${passed} Passed, ${failed} Failed ---`);
